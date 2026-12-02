@@ -77,6 +77,8 @@ namespace mt {
 		PoseFrames poseFrames = PoseFrames::Current;			///< frames a bone pose change applies to
 		int selectionFirst = -1;								///< first frame selected in the timeline, -1 for none
 		int selectionLast = -1;									///< last frame selected in the timeline
+		bool poseIk = false;									///< moving a bone bends the bones above it (IK)
+		int ikLength = 2;										///< bones the IK bends: 2 for an arm or a leg, more for a spine
 		int poseEase = 0;										///< frames before and after them that blend the change in and out
 		EditTarget editTarget = EditTarget::None;				///< what the gizmo moves
 		GizmoMode gizmoMode = GizmoMode::Move;					///< what the edit gizmo does

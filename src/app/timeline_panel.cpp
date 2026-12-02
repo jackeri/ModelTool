@@ -1,6 +1,8 @@
 #include "timeline_panel.h"
 #include "state.h"
 #include "frame_edit.h"
+#include "ik.h"
+#include "skeletal_tools.h"
 #include "icons_font_awesome.h"
 #include "imgui_internal.h"
 
@@ -63,13 +65,20 @@ namespace mt {
 		ImGui::End();
 	}
 
-	void TimelinePanel::change(const char *label, const std::function<void()> &operation)
+	void TimelinePanel::change(const char *label, const std::function<void()> &operation, const model::skeletal::FrameRange *posed)
 	{
 		auto &state = singleton<State>();
 		state.edited(label);
 		try
 		{
 			operation();
+			// New poses: the frame bounds follow
+			auto *skeletal = dynamic_cast<SkeletalModel *>(state.model.get());
+			if (posed && skeletal && skeletal->bounds.size() == size_t(skeletal->numFrames()))
+			{
+				model::skeletal::calculateBounds(*skeletal, 1.0f, std::max(posed->first - posed->easeIn, 0),
+												 std::min(posed->last + posed->easeOut + 1, skeletal->numFrames()));
+			}
 		}
 		catch (const std::exception &ex)
 		{
@@ -202,11 +211,22 @@ namespace mt {
 		const bool canPaste = canEdit && state.copiedPose && state.copiedPose->size() == model.joints.size();
 		if (button(ICON_FA_CLIPBOARD " Paste", ("Paste the copied pose into " + what + ", blended over the ease frames").c_str(), canPaste))
 		{
-			change("Paste pose", [&] { model::skeletal::pastePose(model, *state.copiedPose, range); });
+			change("Paste pose", [&] { model::skeletal::pastePose(model, *state.copiedPose, range); }, &range);
 		}
 		if (button(ICON_FA_ARROWS_H " Mirror", ("Mirror the pose of " + what + " left to right").c_str(), canEdit))
 		{
-			change("Mirror pose", [&] { model::skeletal::mirrorPose(model, range); });
+			change("Mirror pose", [&] { model::skeletal::mirrorPose(model, range); }, &range);
+		}
+		const bool boneSelected
+			= view.editTarget == EditTarget::Bone && view.selectedBone >= 0 && view.selectedBone < int(model.joints.size());
+		const std::string pinTip = boneSelected
+									   ? "Pin " + model.joints[size_t(view.selectedBone)].name + " where it is in the shown frame over "
+											 + what + ": the bones above it bend (IK chain " + std::to_string(view.ikLength)
+											 + ", set in the gizmo toolbar), for feet that slide"
+									   : std::string("Select a bone (a foot or a hand) to pin it");
+		if (button(ICON_FA_THUMB_TACK " Pin", pinTip.c_str(), canEdit && boneSelected))
+		{
+			change("Pin bone", [&] { model::skeletal::pinBone(model, view.selectedBone, view.ikLength, shown, range); }, &range);
 		}
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
 		ImGui::SliderInt("Ease", &view.poseEase, 0, 30);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mt.h"
+#include "pose_edit.h"
 
 #include <functional>
 
@@ -34,8 +35,9 @@ namespace mt {
 		 * Run a frame or pose change of the main model as one undo step
 		 * @param label what changes
 		 * @param operation the change
+		 * @param posed frames whose pose changed (their bounds are calculated again), nullptr for none
 		 */
-		static void change(const char *label, const std::function<void()> &operation);
+		static void change(const char *label, const std::function<void()> &operation, const model::skeletal::FrameRange *posed = nullptr);
 
 		float frameWidth = 8.0f; ///< pixels per frame
 		int dragAnchor = -1;	 ///< frame a Shift+drag selection started at

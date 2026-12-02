@@ -6,6 +6,7 @@
 #include "state.h"
 #include "point_edit.h"
 #include "pose_edit.h"
+#include "ik.h"
 #include "skeletal_tools.h"
 #include "skeletal_model.h"
 #include "morph_model.h"
@@ -702,11 +703,22 @@ namespace mt {
 					model::skeletal::rotateBone(*skeletal, bone, glm::normalize(now.rotation * glm::inverse(poseStartPoint.rotation)),
 												frame, poseRange);
 				}
+				else if (view.poseIk)
+				{
+					try
+					{
+						model::skeletal::reachBone(*skeletal, bone, view.ikLength, now.location - poseStartPoint.location, poseRange);
+					}
+					catch (const std::exception &)
+					{
+						// The toolbar says the bone has no chain that long
+					}
+				}
 				else
 				{
 					model::skeletal::moveBone(*skeletal, bone, now.location - poseStartPoint.location, frame, poseRange);
 				}
-				state.edited(mode == GizmoMode::Rotate ? "Rotate bone" : "Move bone");
+				state.edited(mode == GizmoMode::Rotate ? "Rotate bone" : (view.poseIk ? "Move bone with IK" : "Move bone"));
 				return;
 			}
 
@@ -819,6 +831,32 @@ namespace mt {
 			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
 			ImGui::SliderInt("Ease", &view.poseEase, 0, 30);
 			ImGui::SetItemTooltip("Frames before and after that blend the change in and out (smoothly)");
+
+			ImGui::Checkbox("IK", &view.poseIk);
+			ImGui::SetItemTooltip("Inverse kinematics: moving (G) the bone bends the bones above it, so a hand or foot goes\n"
+								  "where you drag it and the elbow or knee follows (keeping the side it bends to).\n"
+								  "The hand or foot keeps its rotation. Pin in the timeline holds it in place over frames");
+			if (view.poseIk)
+			{
+				ImGui::SameLine();
+				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+				ImGui::SliderInt("Chain", &view.ikLength, 1, 6);
+				ImGui::SetItemTooltip("Bones above that bend: 2 for an arm or a leg, 3 to 5 for the head with the neck and spine");
+				auto &state = singleton<State>();
+				const auto *skeletal = dynamic_cast<const model::skeletal::SkeletalModel *>(state.model.get());
+				try
+				{
+					if (skeletal)
+					{
+						const auto chain = model::skeletal::ikChain(*skeletal, view.selectedBone, view.ikLength);
+						ImGui::TextDisabled("Bends from %s", skeletal->joints[size_t(chain.front())].name.c_str());
+					}
+				}
+				catch (const std::exception &)
+				{
+					ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "Not %d bones above this one", view.ikLength);
+				}
+			}
 		}
 
 		if (morphTag)

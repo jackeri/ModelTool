@@ -92,6 +92,10 @@ Every binary loader checks the file against its size, so broken files give an er
   reverse; copy the pose of a frame and paste it, mirror the pose left to right (Biped "L" / "R" names and other
   left / right naming, the bones' axes matched from the most symmetric frame), both blended over the Ease frames. The
   sequences and export frames follow inserted and deleted frames
+- Inverse kinematics for posing: with IK on in the gizmo toolbar, moving (G) a hand or foot bends the arm or leg (two
+  bones, solved exactly; the elbow or knee keeps the side it bends to, the hand or foot keeps its rotation); longer
+  chains (Chain 3 to 6, like the head with the neck and spine) use FABRIK. Pin in the timeline holds the selected bone
+  where it is in the shown frame over the selected frames, the leg or arm bending to it (feet that slide), with ease
 - Model: name, transform (location, rotation, scale), export frame range
 - Meshes (rename, material, remove, flip normals, reverse winding, flip texture U / V), tags (add, remove, rename,
   move to another bone), bones (rename, use as tag, torso weight), animation
