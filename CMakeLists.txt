@@ -220,9 +220,11 @@ add_library(bundled_tinygltf STATIC "libs/tinygltf/tiny_gltf_v3.c" "libs/tinyglt
 target_include_directories(bundled_tinygltf PUBLIC "libs/tinygltf")
 set_target_properties(bundled_tinygltf PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF FOLDER ${BUNDLED_TARGETS_FOLDER})
 
-# meshoptimizer (vendored codec files only, EXT_meshopt_compression / KHR_meshopt_compression in glTF)
-add_library(bundled_meshoptimizer STATIC "libs/meshoptimizer/vertexcodec.cpp" "libs/meshoptimizer/indexcodec.cpp"
-	"libs/meshoptimizer/vertexfilter.cpp" "libs/meshoptimizer/meshoptimizer.h")
+# meshoptimizer (vendored files: glTF meshopt decoding, simplifying and optimizing meshes)
+add_library(bundled_meshoptimizer STATIC "libs/meshoptimizer/allocator.cpp" "libs/meshoptimizer/vertexcodec.cpp"
+	"libs/meshoptimizer/indexcodec.cpp" "libs/meshoptimizer/vertexfilter.cpp" "libs/meshoptimizer/simplifier.cpp"
+	"libs/meshoptimizer/vcacheoptimizer.cpp" "libs/meshoptimizer/overdrawoptimizer.cpp"
+	"libs/meshoptimizer/vfetchoptimizer.cpp" "libs/meshoptimizer/meshoptimizer.h")
 target_include_directories(bundled_meshoptimizer PUBLIC "libs/meshoptimizer")
 set_target_properties(bundled_meshoptimizer PROPERTIES FOLDER ${BUNDLED_TARGETS_FOLDER})
 

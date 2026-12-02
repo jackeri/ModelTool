@@ -1,3 +1,6 @@
 meshoptimizer v1.3 (commit 9e1f07b159d3cb777f1c67ed31fc11fd117986f4), https://github.com/zeux/meshoptimizer
-Only the vertex / index codecs and vertex filters (EXT_meshopt_compression / KHR_meshopt_compression) are used.
-Update: copy src/meshoptimizer.h, src/vertexcodec.cpp, src/indexcodec.cpp, src/vertexfilter.cpp and LICENSE.md from a release tag.
+Used: the vertex / index codecs and vertex filters (EXT_meshopt_compression / KHR_meshopt_compression in the glTF
+import), the simplifier and the vertex cache, overdraw and vertex fetch optimizers (mesh_optimize in src/lib).
+Update: copy src/meshoptimizer.h, src/allocator.cpp, src/vertexcodec.cpp, src/indexcodec.cpp, src/vertexfilter.cpp,
+src/simplifier.cpp, src/vcacheoptimizer.cpp, src/overdrawoptimizer.cpp, src/vfetchoptimizer.cpp and LICENSE.md from a
+release tag.

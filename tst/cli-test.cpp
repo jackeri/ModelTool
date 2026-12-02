@@ -164,6 +164,16 @@ TEST(CliTest, Convert)
 	ASSERT_EQ(welded.code, cli::EXIT_OK) << welded.err;
 	EXPECT_TRUE(contains(welded.out, "Welded "));
 
+	// Simplified and reordered on the way (meshoptimizer)
+	auto simplified = run({"convert", "data/models/mdm/mannequin.mdm", "tmp/cli/simple.mdm", "tmp/cli/simple.md5mesh", "--animation",
+						   "data/models/mdm/mannequin.mdx", "--simplify", "0.5:0.05", "--optimize-meshes"});
+	ASSERT_EQ(simplified.code, cli::EXIT_OK) << simplified.err;
+	EXPECT_TRUE(contains(simplified.out, "Simplified 1144 triangles to "));
+	EXPECT_TRUE(contains(simplified.out, "Reordered 4 meshes"));
+	EXPECT_FALSE(contains(run({"info", "tmp/cli/simple.mdm"}).out, "triangles 320"));
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--simplify", "2"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--simplify", "0.5:x"}).code, cli::EXIT_USAGE);
+
 	// Errors
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.xyz"}).code, cli::EXIT_FAILED);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--frames", "0:5"}).code, cli::EXIT_FAILED);

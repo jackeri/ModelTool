@@ -76,6 +76,11 @@ namespace mt {
 		void drawWeldWindow();
 
 		/**
+		 * Window of Edit > Meshes > Simplify: ratio of triangles, error limit, which mesh
+		 */
+		void drawSimplifyWindow();
+
+		/**
 		 * Draw the File > Export submenu
 		 */
 		void drawExportMenu();
@@ -154,6 +159,7 @@ namespace mt {
 		ScenePanel *scene = nullptr;  ///< scene panel for the camera settings
 		bool showScaleBounds = false; ///< the bounding box scaling window is open
 		bool showWeld = false;		  ///< the weld vertices window is open
+		bool showSimplify = false;	  ///< the simplify meshes window is open
 		BaseBrowser baseBrowser{};	  ///< browser for the base folders and pk3 files
 		LogPanel logPanel{};		  ///< log window
 		GLFWwindow *glfwWindow = nullptr;

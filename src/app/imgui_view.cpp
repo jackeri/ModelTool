@@ -21,6 +21,8 @@
 #include "settings.h"
 #include "weld.h"
 #include "mesh_tools.h"
+#include "mesh_optimize.h"
+#include "morph_model.h"
 
 #include <filesystem>
 #include "model_scripts.h"
@@ -157,6 +159,7 @@ namespace mt {
 		handleAttachRequest();
 		drawScaleBoundsWindow();
 		drawWeldWindow();
+		drawSimplifyWindow();
 		drawSettingsWindow();
 		drawExportAllWindow();
 
@@ -586,6 +589,20 @@ namespace mt {
 				});
 			}
 			ImGui::SetItemTooltip("Fewer meshes: meshes with the same material become one, within the MD3 limits");
+			if (ImGui::MenuItem("Simplify..."))
+			{
+				showSimplify = true;
+			}
+			ImGui::SetItemTooltip("Fewer triangles (meshoptimizer): keeps the shape and the texture seams as well as it can");
+			if (ImGui::MenuItem("Optimize triangle and vertex order"))
+			{
+				run([&] {
+					logger->info("Reordered {} meshes for the vertex cache, overdraw and vertex fetch; calculate the LOD again if the "
+								 "model uses it",
+								 model::optimizeMeshes(*model));
+				});
+			}
+			ImGui::SetItemTooltip("Reorder for faster drawing on the GPU (meshoptimizer); the shape stays the same");
 			for (int axis = 0; axis < 3; axis++)
 			{
 				const std::string label = std::string("Mirror ") + "XYZ"[axis];
@@ -851,6 +868,112 @@ namespace mt {
 			if (ImGui::Button("Cancel"))
 			{
 				showWeld = false;
+			}
+		}
+		ImGui::End();
+	}
+
+	void ImGuiView::drawSimplifyWindow()
+	{
+		auto &state = singleton<State>();
+		if (!showSimplify || !state.model)
+		{
+			showSimplify = false;
+			return;
+		}
+
+		static float percent = 50.0f;
+		static float errorPercent = model::SIMPLIFY_ERROR * 100.0f;
+		static bool lockBorder = false;
+		static bool recalculateNormals = true;
+		static int mesh = -1;
+
+		// Mesh names and triangle counts
+		std::vector<std::pair<std::string, size_t>> meshes;
+		if (const auto *skeletal = dynamic_cast<const model::skeletal::SkeletalModel *>(state.model.get()))
+		{
+			for (const auto &item : skeletal->meshes)
+			{
+				meshes.emplace_back(item.name, item.tris.size());
+			}
+		}
+		else if (const auto *morph = dynamic_cast<const model::morph::MorphModel *>(state.model.get()))
+		{
+			for (const auto &item : morph->meshes)
+			{
+				meshes.emplace_back(item.name, item.tris.size());
+			}
+		}
+		if (mesh >= int(meshes.size()))
+		{
+			mesh = -1;
+		}
+		size_t triangles = 0;
+		for (size_t i = 0; i < meshes.size(); i++)
+		{
+			triangles += mesh < 0 || size_t(mesh) == i ? meshes[i].second : 0;
+		}
+
+		ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		if (ImGui::Begin("Simplify meshes", &showSimplify, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+		{
+			ImGui::TextDisabled("Fewer triangles, measured in the first frame (skeletal: the bind pose).\n"
+								"Stops at the error limit even if the target is not reached.");
+			const std::string current = mesh < 0 ? std::string("All meshes") : meshes[size_t(mesh)].first;
+			if (ImGui::BeginCombo("Mesh", current.c_str()))
+			{
+				if (ImGui::Selectable("All meshes", mesh < 0))
+				{
+					mesh = -1;
+				}
+				for (size_t i = 0; i < meshes.size(); i++)
+				{
+					const std::string label = (meshes[i].first.empty() ? "(unnamed)" : meshes[i].first) + "##" + std::to_string(i);
+					if (ImGui::Selectable(label.c_str(), mesh == int(i)))
+					{
+						mesh = int(i);
+					}
+				}
+				ImGui::EndCombo();
+			}
+			ImGui::SliderFloat("Keep triangles", &percent, 1.0f, 100.0f, "%.0f %%");
+			ImGui::TextDisabled("%zu of %zu triangles", size_t(std::round(double(triangles) * percent / 100.0)), triangles);
+			ImGui::SliderFloat("Error limit", &errorPercent, 0.1f, 10.0f, "%.1f %%", ImGuiSliderFlags_Logarithmic);
+			ImGui::SetItemTooltip("Largest change of the shape, relative to the mesh size");
+			ImGui::Checkbox("Keep open edges", &lockBorder);
+			ImGui::SetItemTooltip("Do not move the vertices on open edges, where a mesh meets another mesh");
+			ImGui::Checkbox("Recalculate the normals (smooth across seams)", &recalculateNormals);
+
+			if (ImGui::Button("Apply"))
+			{
+				auto logger = spdlog::get(MT_LOGGER);
+				try
+				{
+					model::SimplifyOptions options;
+					options.ratio = percent / 100.0f;
+					options.error = errorPercent / 100.0f;
+					options.lockBorder = lockBorder;
+					options.mesh = mesh;
+					const auto result = model::simplifyMeshes(*state.model, options);
+					logger->info("Simplified {} triangles to {}, {} vertices to {} (error {:.2f} %); calculate the LOD again if the "
+								 "model uses it",
+								 result.trianglesBefore, result.trianglesAfter, result.verticesBefore, result.verticesAfter,
+								 result.error * 100.0f);
+					if (recalculateNormals && !model::calculateNormals(*state.model, model::NormalMode::SmoothSeams))
+					{
+						logger->warn("The model has no bind pose or frames to calculate the normals from");
+					}
+				}
+				catch (const std::exception &ex)
+				{
+					logger->error("Simplify failed: {}", ex.what());
+				}
+				showSimplify = false;
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel"))
+			{
+				showSimplify = false;
 			}
 		}
 		ImGui::End();

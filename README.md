@@ -86,7 +86,9 @@ Every binary loader checks the file against its size, so broken files give an er
   move to another bone), bones (rename, use as tag, torso weight), animation
   sequences (add, edit, remove)
 - Edit menu: recalculate normals (smooth, smooth across texture seams, flat), Meshes submenu (merge meshes with the same material within the MD3
-  limits, mirror X / Y / Z with the bones, tags and hitboxes, flip all normals, reverse all windings, flip texture V),
+  limits, mirror X / Y / Z with the bones, tags and hitboxes, flip all normals, reverse all windings, flip texture V,
+  simplify with meshoptimizer: fewer triangles down to a ratio or until an error limit, all meshes or one, keeping the
+  texture seams and every frame; optimize the triangle and vertex order for the vertex cache, overdraw and vertex fetch),
   bake the skin into the model (the skin's shaders become the
   mesh materials, also of the attached models, so an export keeps them), weld vertices (close cracks and gaps:
   vertices closer than a distance move to one place in every frame, optionally across meshes), calculate the level of detail collapse maps, optimize vertices, scale the bounding
@@ -207,7 +209,7 @@ mt [--base folder]... <command> [options]
 
   --animation file, --hitboxes file, --frames first:last, --scale s, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
-  --optimize, --lod, --save-hitboxes file, --case-sensitive, --help, --version
+  --optimize, --simplify ratio[:error], --optimize-meshes, --lod, --save-hitboxes file, --case-sensitive, --help, --version
 ```
 
 ```
@@ -216,6 +218,9 @@ mt convert bob.md5mesh bob.md3 bob.mdm --animation bob.md5anim --frames 0:10 --s
 mt --base etmain convert characters/temperate/axis/soldier.char soldier.glb --pose a --frames 300:300
 ```
 
+`--simplify 0.5` keeps half of the triangles of every mesh unless the shape changes more than 1 % of the mesh size
+first (`--simplify 0.3:0.02` allows 2 %); `--optimize-meshes` reorders the triangles and vertices for the GPU (the
+shape stays). Both work on any format, from any input to any output, and apply to the main model (a `.char`: the body).
 `--frames first:last` includes both frames (`0:40` writes 41). `--pose` replaces the frames with one posed frame,
 from the first `--frames` frame (else frame 0).
 
@@ -271,7 +276,7 @@ cmake --build build --config Release
 | [spdlog](https://github.com/gabime/spdlog)                        | 1.14.1                                                                              | Logging                                             | MIT                               | submodule `libs/spdlog`            |
 | [tinygltf](https://github.com/syoyo/tinygltf)                     | 3.0.1 (C11)                                                                         | glTF and GLB import                                 | MIT                               | submodule `libs/tinygltf`          |
 | [ufbx](https://github.com/ufbx/ufbx)                              | 0.23.1                                                                              | FBX and OBJ import                                  | MIT / public domain               | vendored `libs/ufbx`               |
-| [meshoptimizer](https://github.com/zeux/meshoptimizer)            | 1.3 (vertex / index codecs and filters only)                                        | Decoding meshopt compressed glTF buffers            | MIT                               | vendored `libs/meshoptimizer`      |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer)            | 1.3 (codecs, filters, simplifier, cache / overdraw / fetch optimizers)              | Meshopt glTF import, simplifying and optimizing meshes | MIT                            | vendored `libs/meshoptimizer`      |
 | [zlib](https://github.com/madler/zlib) + minizip                  | 1.3.2                                                                               | Reading `.pk3` (zip) files                          | zlib                              | submodule `libs/zlib`              |
 | [imgui-filebrowser](https://github.com/jackeri/imgui-filebrowser) | fork of [AirGuanZ/imgui-filebrowser](https://github.com/AirGuanZ/imgui-filebrowser) | File dialogs for the disk                           | MIT                               | submodule `libs/imgui-filebrowser` |
 | [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo)           | commit df1c301 (2025-12-03)                                                         | Move / rotate / scale gizmos                        | MIT                               | vendored `libs/imguizmo`           |

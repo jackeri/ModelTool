@@ -9,6 +9,7 @@
 #include "normals.h"
 #include "weld.h"
 #include "mesh_tools.h"
+#include "mesh_optimize.h"
 #include "model_gltf_write.h"
 #include "shader_script.h"
 #include "player.h"
@@ -35,28 +36,31 @@ namespace mt::cli {
 		/*! Parsed command line */
 		struct Options {
 			std::string command{};
-			std::vector<std::string> arguments{};	 ///< arguments of the command (files)
-			std::vector<std::string> basePaths{};	 ///< --base
-			std::vector<std::string> animations{};	 ///< --animation
-			std::string hitboxes{};					 ///< --hitboxes
-			std::string skin{};						 ///< --skin: write this skin's shaders into the model
-			std::vector<std::string> removeMeshes{}; ///< --remove-mesh name (repeatable)
-			bool mergeMeshes = false;				 ///< --merge-meshes
-			int mirror = -1;						 ///< --mirror x|y|z
-			std::string saveHitboxes{};				 ///< --save-hitboxes
-			bool hasFrames = false;					 ///< --frames was given
-			int firstFrame = 0, lastFrame = -1;		 ///< --frames first:last
-			float scale = 1.0f;						 ///< --scale
-			std::string normals{};					 ///< --normals smooth|seams|flat
-			float weld = -1.0f;						 ///< --weld distance, negative for no welding
-			bool weldMeshes = false;				 ///< --weld-meshes: weld across meshes too
-			bool optimize = false;					 ///< --optimize
-			bool caseSensitive = false;				 ///< --case-sensitive
-			bool lod = false;						 ///< --lod
-			bool pose = false;						 ///< --pose was given
-			float poseArmAngle = 0.0f;				 ///< --pose t|a[:degrees]: degrees the arms point below horizontal
-			bool help = false;						 ///< --help
-			bool version = false;					 ///< --version
+			std::vector<std::string> arguments{};	  ///< arguments of the command (files)
+			std::vector<std::string> basePaths{};	  ///< --base
+			std::vector<std::string> animations{};	  ///< --animation
+			std::string hitboxes{};					  ///< --hitboxes
+			std::string skin{};						  ///< --skin: write this skin's shaders into the model
+			std::vector<std::string> removeMeshes{};  ///< --remove-mesh name (repeatable)
+			bool mergeMeshes = false;				  ///< --merge-meshes
+			int mirror = -1;						  ///< --mirror x|y|z
+			std::string saveHitboxes{};				  ///< --save-hitboxes
+			bool hasFrames = false;					  ///< --frames was given
+			int firstFrame = 0, lastFrame = -1;		  ///< --frames first:last
+			float scale = 1.0f;						  ///< --scale
+			std::string normals{};					  ///< --normals smooth|seams|flat
+			float weld = -1.0f;						  ///< --weld distance, negative for no welding
+			bool weldMeshes = false;				  ///< --weld-meshes: weld across meshes too
+			bool optimize = false;					  ///< --optimize
+			bool simplify = false;					  ///< --simplify was given
+			model::SimplifyOptions simplifyOptions{}; ///< --simplify ratio[:error]
+			bool optimizeMeshes = false;			  ///< --optimize-meshes
+			bool caseSensitive = false;				  ///< --case-sensitive
+			bool lod = false;						  ///< --lod
+			bool pose = false;						  ///< --pose was given
+			float poseArmAngle = 0.0f;				  ///< --pose t|a[:degrees]: degrees the arms point below horizontal
+			bool help = false;						  ///< --help
+			bool version = false;					  ///< --version
 		};
 
 		int parseInt(const std::string &text, const std::string &option)
@@ -207,6 +211,26 @@ namespace mt::cli {
 				else if (arg == "--lod")
 				{
 					options.lod = true;
+				}
+				else if (arg == "--simplify")
+				{
+					const std::string text = value();
+					const auto colon = text.find(':');
+					options.simplifyOptions.ratio = parseFloat(text.substr(0, colon), arg);
+					if (colon != std::string::npos)
+					{
+						options.simplifyOptions.error = parseFloat(text.substr(colon + 1), arg);
+					}
+					if (!(options.simplifyOptions.ratio >= 0.0f && options.simplifyOptions.ratio <= 1.0f)
+						|| !(options.simplifyOptions.error >= 0.0f))
+					{
+						throw UsageError("Invalid simplification, expected ratio 0..1 and error 0 or more: " + text);
+					}
+					options.simplify = true;
+				}
+				else if (arg == "--optimize-meshes")
+				{
+					options.optimizeMeshes = true;
 				}
 				else if (arg == "--pose")
 				{
@@ -745,6 +769,14 @@ namespace mt::cli {
 				out << "\n";
 			}
 
+			if (options.simplify)
+			{
+				const auto simplified = model::simplifyMeshes(model, options.simplifyOptions);
+				out << "Simplified " << simplified.trianglesBefore << " triangles to " << simplified.trianglesAfter << ", "
+					<< simplified.verticesBefore << " vertices to " << simplified.verticesAfter << " (error " << std::setprecision(3)
+					<< simplified.error * 100.0f << " %)\n";
+			}
+
 			if (!options.normals.empty())
 			{
 				auto mode = options.normals == "flat"	 ? model::NormalMode::Flat
@@ -764,6 +796,11 @@ namespace mt::cli {
 					throw mt_ex("--optimize needs a skeletal model");
 				}
 				out << "Removed " << model::skeletal::optimizeVertices(*skeletal) << " duplicate vertices\n";
+			}
+
+			if (options.optimizeMeshes)
+			{
+				out << "Reordered " << model::optimizeMeshes(model) << " meshes for the vertex cache, overdraw and vertex fetch\n";
 			}
 
 			if (options.lod && !model::calculateLod(model))
@@ -907,6 +944,10 @@ namespace mt::cli {
 			   "  --weld-meshes         convert: weld vertices of different meshes too (distance 0.15 without --weld)\n"
 			   "  --normals smooth|seams|flat convert: recalculate the normals (seams: smooth across texture seams too)\n"
 			   "  --optimize            convert: merge duplicate vertices (skeletal models)\n"
+			   "  --simplify r[:e]      convert: simplify the meshes to r (0..1) of their triangles, unless the\n"
+			   "                        deformation reaches e first (relative to the mesh size, default 0.01)\n"
+			   "  --optimize-meshes     convert: reorder triangles and vertices for the vertex cache, overdraw and\n"
+			   "                        vertex fetch (the shape stays the same)\n"
 			   "  --lod                 convert: calculate the level of detail collapse maps\n"
 			   "  --save-hitboxes file  convert: write the hitboxes\n"
 			   "  --case-sensitive      only find files with the exact case of their names (the game ignores the case)\n"
