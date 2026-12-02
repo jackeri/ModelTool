@@ -734,6 +734,11 @@ namespace mt {
 			range.first = std::min(state.playback.first(), frame);
 			range.last = std::max(state.playback.last(), frame);
 		}
+		else if (state.view.poseFrames == PoseFrames::Selection && state.view.selectionFirst >= 0)
+		{
+			range.first = std::min(state.view.selectionFirst, frame);
+			range.last = std::max(state.view.selectionLast, frame);
+		}
 		else if (state.view.poseFrames == PoseFrames::All)
 		{
 			range.first = 0;
@@ -805,9 +810,10 @@ namespace mt {
 		{
 			int frames = int(view.poseFrames);
 			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-			ImGui::Combo("##frames", &frames, "This frame\0Played range\0All frames\0");
+			ImGui::Combo("##frames", &frames, "This frame\0Played range\0All frames\0Timeline selection\0");
 			view.poseFrames = PoseFrames(frames);
-			ImGui::SetItemTooltip("Frames the change goes to: the shown frame, the played range (the sequence) or every frame.\n"
+			ImGui::SetItemTooltip("Frames the change goes to: the shown frame, the played range (the sequence), every frame or\n"
+								  "the frames selected in the timeline (Shift+drag there).\n"
 								  "In other frames the bone turns the same in its own space, like an animation layer");
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);

@@ -86,6 +86,12 @@ Every binary loader checks the file against its size, so broken files give an er
   rotate (R) or move (G) it with the gizmo in the shown frame; the bones under it follow. The toolbar chooses the frames
   the change goes to (this frame, the played range or all frames; in each frame the bone turns the same in its own
   space, like an animation layer) and the frames before and after that blend it in and out (Ease)
+- Timeline of skeletal models (next to the log): frame ruler with the sequences in lanes, the played range and the
+  shown frame; click or drag to show a frame, Shift+drag to select frames, click a sequence to select and play it,
+  Ctrl+wheel zooms. On the selected frames (else the shown frame): insert a copy of the frame, duplicate, delete,
+  reverse; copy the pose of a frame and paste it, mirror the pose left to right (Biped "L" / "R" names and other
+  left / right naming, the bones' axes matched from the most symmetric frame), both blended over the Ease frames. The
+  sequences and export frames follow inserted and deleted frames
 - Model: name, transform (location, rotation, scale), export frame range
 - Meshes (rename, material, remove, flip normals, reverse winding, flip texture U / V), tags (add, remove, rename,
   move to another bone), bones (rename, use as tag, torso weight), animation

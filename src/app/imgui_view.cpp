@@ -176,6 +176,7 @@ namespace mt {
 			ImGui::DockBuilderDockWindow("Properties", leftId);
 			ImGui::DockBuilderDockWindow("Scene", sceneId);
 			ImGui::DockBuilderDockWindow("Log", logId);
+			ImGui::DockBuilderDockWindow("Timeline", logId);
 			ImGui::DockBuilderFinish(dockId);
 		}
 
@@ -1488,6 +1489,7 @@ namespace mt {
 		const std::string label = state.history.undoLabel();
 		if (state.model && state.history.undo(*state.model))
 		{
+			state.framesChanged();
 			logger->info("Undo {}", label);
 		}
 	}
@@ -1498,6 +1500,7 @@ namespace mt {
 		const std::string label = state.history.redoLabel();
 		if (state.model && state.history.redo(*state.model))
 		{
+			state.framesChanged();
 			logger->info("Redo {}", label);
 		}
 	}
