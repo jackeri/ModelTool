@@ -834,9 +834,10 @@ namespace mt::model {
 			}
 
 			/**
-			 * Name of a material for the meshes. External images keep their file name (the textures are looked up like
-			 * any other). Embedded images are kept in the model under the name, tinted with the base color factor; a
-			 * material with only a color gets a small image of that color, so the tool shows it.
+			 * Name of a material for the meshes (the shader name of the game formats). External images keep their file
+			 * name (the textures are looked up like any other). With an embedded image the material's name counts, then
+			 * the image's name, then "image <index>"; the image is kept in the model under that name, tinted with the base
+			 * color factor. A material with only a color gets a small image of that color, so the tool shows it.
 			 */
 			std::string materialName(int index)
 			{
@@ -868,7 +869,7 @@ namespace mt::model {
 					else
 					{
 						std::vector<byte> data = imageData(imageIndex);
-						if (image.name.len > 0)
+						if (name.empty())
 						{
 							name = str(image.name);
 						}

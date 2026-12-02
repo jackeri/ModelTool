@@ -107,6 +107,19 @@ TEST(GltfImagesTest, ColorsAndTints)
 	EXPECT_EQ(dynamic_cast<morph::MorphModel &>(*unnamed).meshes[0].materialName, "color #0000ff");
 	// Not tinted: the image as it was in the file
 	EXPECT_EQ(decoded(unnamed->images.at("image 0")).pixels[0], 200);
+
+	// The material's name comes before the image's name (it is the shader name of the game formats)
+	auto named = twoTriangles(R"([{"name":"paint","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},
+		{"name":"models/players/body","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}])");
+	named.replace(named.find(R"("images":[{)"), 11, R"("images":[{"name":"texture_0",)");
+	auto materials = loadFile("named.gltf", named);
+	EXPECT_EQ(dynamic_cast<morph::MorphModel &>(*materials).meshes[1].materialName, "models/players/body");
+	EXPECT_EQ(decoded(materials->images.at("models/players/body")).pixels[0], 200);
+	// Without a material name the image's name
+	auto imageNamed = twoTriangles(R"([{"name":"paint","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},
+		{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}])");
+	imageNamed.replace(imageNamed.find(R"("images":[{)"), 11, R"("images":[{"name":"texture_0",)");
+	EXPECT_EQ(dynamic_cast<morph::MorphModel &>(*loadFile("image.gltf", imageNamed)).meshes[1].materialName, "texture_0");
 	std::filesystem::remove_all("tmp/gltf_images");
 }
 
