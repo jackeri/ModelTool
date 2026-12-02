@@ -53,6 +53,12 @@ namespace mt::model {
 		 */
 		[[nodiscard]] float blend() const;
 
+		/*! @return frames per second of the range */
+		[[nodiscard]] float framesPerSecond() const
+		{
+			return fps;
+		}
+
 		[[nodiscard]] bool isPlaying() const
 		{
 			return playing;
