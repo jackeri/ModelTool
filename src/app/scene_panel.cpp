@@ -110,7 +110,7 @@ namespace mt {
 
 		if (state.frameCamera)
 		{
-			camera.frame(sceneBounds);
+			camera.frame(sceneBounds, float(size.x) / float(size.y));
 			state.frameCamera = false;
 		}
 
@@ -567,7 +567,7 @@ namespace mt {
 		const glm::mat4 viewMatrix = camera.view();
 		const glm::mat4 projection = camera.projection(viewSize.x / std::max(viewSize.y, 1.0f));
 
-		ImGuizmo::SetOrthographic(false);
+		ImGuizmo::SetOrthographic(camera.orthographic);
 		ImGuizmo::SetDrawlist();
 		ImGuizmo::SetRect(origin.x, origin.y, viewSize.x, viewSize.y);
 

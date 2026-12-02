@@ -19,10 +19,12 @@ namespace mt {
 		void modelViewCamera();
 
 		/**
-		 * Point the camera at bounds so they fill the view
+		 * Point the camera at bounds so they fill the view. In perspective the bounding sphere fits the view; in
+		 * orthographic the box as seen from the current direction.
 		 * @param bounds bounds to frame
+		 * @param aspect width / height of the view
 		 */
-		void frame(const Bounds &bounds);
+		void frame(const Bounds &bounds, float aspect = 1.0f);
 
 		/**
 		 * Zoom in (positive steps) or out (negative steps)
@@ -63,6 +65,26 @@ namespace mt {
 		void viewFrom(int axis, bool negative);
 
 		/**
+		 * Look at the target from a direction, keeping the target and the distance
+		 * @param yaw degrees around Z from the front (+X): 90 is the model's left side (+Y), 180 the back
+		 * @param pitch degrees above the horizontal plane: 90 looks straight down
+		 */
+		void viewFrom(float yaw, float pitch);
+
+		/**
+		 * Set the view direction from a name: front, back, left, right, top, bottom (the model's sides, idTech models
+		 * face +X) or "yaw,pitch" in degrees (viewFrom)
+		 * @param text view name, case ignored
+		 * @return false if the text is not a view
+		 */
+		bool viewFrom(const std::string &text);
+
+		/**
+		 * @return height of the view at the target distance (world units)
+		 */
+		[[nodiscard]] float viewHeight() const;
+
+		/**
 		 * @return distance of the far clipping plane
 		 */
 		[[nodiscard]] float farPlane() const
@@ -76,9 +98,10 @@ namespace mt {
 		 */
 		[[nodiscard]] glm::mat4 projection(float aspect) const;
 
-		glm::vec3 target{};		 ///< Point the camera orbits around
-		glm::vec3 angles{};		 ///< Camera rotation angles (degrees)
-		float distance = 90.0f;	 ///< Distance from the target
-		float fov = DEFAULT_FOV; ///< Vertical field of view in degrees
+		glm::vec3 target{};		   ///< Point the camera orbits around
+		glm::vec3 angles{};		   ///< Camera rotation angles (degrees)
+		float distance = 90.0f;	   ///< Distance from the target
+		float fov = DEFAULT_FOV;   ///< Vertical field of view in degrees
+		bool orthographic = false; ///< orthographic projection: the view is viewHeight() high at every distance
 	};
 }

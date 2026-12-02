@@ -472,6 +472,7 @@ namespace mt {
 				if (scene)
 				{
 					ImGui::SliderFloat("Field of view", &scene->getCamera().fov, 30.0f, 120.0f, "%.0f");
+					ImGui::MenuItem("Orthographic", nullptr, &scene->getCamera().orthographic);
 				}
 				if (ImGui::MenuItem(ICON_FA_CAMERA " Reset camera"))
 				{

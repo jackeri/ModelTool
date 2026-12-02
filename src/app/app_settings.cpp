@@ -50,6 +50,7 @@ namespace mt {
 		state.playback.interpolate = settings.getBool("playback.interpolate", state.playback.interpolate);
 
 		camera.fov = std::clamp(settings.getFloat("camera.fov", camera.fov), 30.0f, 120.0f);
+		camera.orthographic = settings.getBool("camera.orthographic", camera.orthographic);
 
 		const ImVec4 &color = state.clearColor.Value;
 		state.clearColor = ImColor(settings.getFloat("background.r", color.x), settings.getFloat("background.g", color.y),
@@ -92,6 +93,7 @@ namespace mt {
 		settings.set("playback.speed", state.playback.speed);
 		settings.set("playback.interpolate", state.playback.interpolate);
 		settings.set("camera.fov", camera.fov);
+		settings.set("camera.orthographic", camera.orthographic);
 		settings.set("background.r", state.clearColor.Value.x);
 		settings.set("background.g", state.clearColor.Value.y);
 		settings.set("background.b", state.clearColor.Value.z);
