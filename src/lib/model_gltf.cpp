@@ -4,6 +4,7 @@
 #include "scene_import.h"
 
 #include <tiny_gltf_v3.h>
+#include <meshoptimizer.h>
 
 #include <algorithm>
 #include <cstring>
@@ -28,6 +29,218 @@ namespace mt::model {
 			return data ? std::vector<T>(data, data + count) : std::vector<T>();
 		}
 
+		/*! An extension object, nullptr if it is not there */
+		const tg3_value *extension(const tg3_extras_ext &ext, const char *name)
+		{
+			for (uint32_t i = 0; ext.extensions && i < ext.extensions_count; i++)
+			{
+				if (tg3_str_equals_cstr(ext.extensions[i].name, name) && ext.extensions[i].value.type == TG3_VALUE_OBJECT)
+				{
+					return &ext.extensions[i].value;
+				}
+			}
+			return nullptr;
+		}
+
+		/*! A member of a JSON object, nullptr if it is not there */
+		const tg3_value *member(const tg3_value *object, const char *key)
+		{
+			for (uint32_t i = 0; object && object->type == TG3_VALUE_OBJECT && i < object->object_count; i++)
+			{
+				if (tg3_str_equals_cstr(object->object_data[i].key, key))
+				{
+					return &object->object_data[i].value;
+				}
+			}
+			return nullptr;
+		}
+
+		double number(const tg3_value *value, double fallback)
+		{
+			if (value && value->type == TG3_VALUE_INT)
+			{
+				return double(value->int_val);
+			}
+			if (value && value->type == TG3_VALUE_REAL)
+			{
+				return value->real_val;
+			}
+			return fallback;
+		}
+
+		/*! Element of a JSON number array, fallback if it is not there */
+		double number(const tg3_value *array, uint32_t index, double fallback)
+		{
+			return array && array->type == TG3_VALUE_ARRAY && index < array->array_count ? number(&array->array_data[index], fallback)
+																						 : fallback;
+		}
+
+		bool hasExtension(const tg3_str *list, uint32_t count, const char *name)
+		{
+			for (uint32_t i = 0; list && i < count; i++)
+			{
+				if (tg3_str_equals_cstr(list[i], name))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/*! Largest decoded buffer view: a file can not make us allocate more than this */
+		const uint64_t MAX_DECODED_VIEW = uint64_t(1) << 31;
+
+		/*!
+		 * The bytes of every buffer view: from its buffer, or decoded from a compressed buffer (EXT_meshopt_compression and
+		 * KHR_meshopt_compression, both read with meshoptimizer; the view's own buffer is then usually an empty fallback)
+		 */
+		class BufferViews {
+		  public:
+			explicit BufferViews(const tg3_model &gltf) : gltf(gltf), decoded(gltf.buffer_views_count)
+			{
+				for (uint32_t i = 0; i < gltf.buffer_views_count; i++)
+				{
+					const tg3_value *meshopt = extension(gltf.buffer_views[i].ext, "KHR_meshopt_compression");
+					if (!meshopt)
+					{
+						meshopt = extension(gltf.buffer_views[i].ext, "EXT_meshopt_compression");
+					}
+					if (meshopt)
+					{
+						decoded[i] = decode(i, meshopt);
+						compressed = true;
+					}
+				}
+			}
+
+			/**
+			 * @param index buffer view
+			 * @return the view's bytes and their count
+			 * @throws mt::mt_exception if the view or its buffer is invalid or the view is outside its buffer
+			 */
+			[[nodiscard]] std::pair<const byte *, size_t> bytes(int index) const
+			{
+				if (index < 0 || index >= int(gltf.buffer_views_count))
+				{
+					throw mt_ex("Invalid buffer view: " + std::to_string(index));
+				}
+				const auto &view = gltf.buffer_views[index];
+				if (!decoded[size_t(index)].empty() || extension(view.ext, "EXT_meshopt_compression")
+					|| extension(view.ext, "KHR_meshopt_compression"))
+				{
+					const auto &data = decoded[size_t(index)];
+					return {data.data(), std::min(data.size(), size_t(view.byte_length))};
+				}
+				if (view.buffer < 0 || view.buffer >= int(gltf.buffers_count))
+				{
+					throw mt_ex("Invalid buffer in buffer view " + std::to_string(index));
+				}
+				const auto &buffer = gltf.buffers[view.buffer].data;
+				if (view.byte_offset > buffer.count || view.byte_length > buffer.count - view.byte_offset)
+				{
+					throw mt_ex("Buffer view " + std::to_string(index) + " is outside its buffer");
+				}
+				return {buffer.data + view.byte_offset, size_t(view.byte_length)};
+			}
+
+			bool compressed = false; ///< some views were compressed
+
+		  private:
+			std::vector<byte> decode(uint32_t index, const tg3_value *meshopt) const
+			{
+				const std::string name = "compressed buffer view " + std::to_string(index);
+				const double bufferIndex = number(member(meshopt, "buffer"), -1);
+				const double offset = number(member(meshopt, "byteOffset"), 0);
+				const double length = number(member(meshopt, "byteLength"), -1);
+				const double stride = number(member(meshopt, "byteStride"), -1);
+				const double count = number(member(meshopt, "count"), -1);
+				const tg3_value *modeValue = member(meshopt, "mode");
+				const tg3_value *filterValue = member(meshopt, "filter");
+				const std::string mode = modeValue && modeValue->type == TG3_VALUE_STRING ? str(modeValue->string_val) : "";
+				const std::string filter = filterValue && filterValue->type == TG3_VALUE_STRING ? str(filterValue->string_val) : "NONE";
+
+				if (bufferIndex < 0 || bufferIndex >= gltf.buffers_count || offset < 0 || length < 0 || stride <= 0 || stride > 256
+					|| count < 0)
+				{
+					throw mt_ex("Invalid " + name);
+				}
+				const auto &buffer = gltf.buffers[size_t(bufferIndex)].data;
+				if (!buffer.data || offset > double(buffer.count) || length > double(buffer.count) - offset)
+				{
+					throw mt_ex("The data of " + name + " is outside its buffer");
+				}
+				const auto elementSize = size_t(stride);
+				const auto elements = size_t(count);
+				if (double(elementSize) * double(elements) > double(MAX_DECODED_VIEW))
+				{
+					throw mt_ex("The " + name + " is too large");
+				}
+
+				// The decoders assert on invalid sizes: checked here first
+				std::vector<byte> out(elementSize * elements);
+				const byte *source = buffer.data + size_t(offset);
+				int result = -1;
+				if (mode == "ATTRIBUTES")
+				{
+					if (elementSize % 4 != 0)
+					{
+						throw mt_ex("Invalid stride in " + name);
+					}
+					result = meshopt_decodeVertexBuffer(out.data(), elements, elementSize, source, size_t(length));
+				}
+				else if (mode == "TRIANGLES" || mode == "INDICES")
+				{
+					if ((elementSize != 2 && elementSize != 4) || (mode == "TRIANGLES" && elements % 3 != 0))
+					{
+						throw mt_ex("Invalid index size or count in " + name);
+					}
+					result = mode == "TRIANGLES" ? meshopt_decodeIndexBuffer(out.data(), elements, elementSize, source, size_t(length))
+												 : meshopt_decodeIndexSequence(out.data(), elements, elementSize, source, size_t(length));
+				}
+				else
+				{
+					throw mt_ex("Unknown mode " + mode + " in " + name);
+				}
+				if (result != 0)
+				{
+					throw mt_ex("Could not decode " + name);
+				}
+
+				if (filter == "OCTAHEDRAL" || filter == "COLOR")
+				{
+					if (mode != "ATTRIBUTES" || (elementSize != 4 && elementSize != 8))
+					{
+						throw mt_ex("Invalid " + filter + " filter in " + name);
+					}
+					(filter == "COLOR" ? meshopt_decodeFilterColor : meshopt_decodeFilterOct)(out.data(), elements, elementSize);
+				}
+				else if (filter == "QUATERNION")
+				{
+					if (mode != "ATTRIBUTES" || elementSize != 8)
+					{
+						throw mt_ex("Invalid QUATERNION filter in " + name);
+					}
+					meshopt_decodeFilterQuat(out.data(), elements, elementSize);
+				}
+				else if (filter == "EXPONENTIAL")
+				{
+					if (mode != "ATTRIBUTES")
+					{
+						throw mt_ex("Invalid EXPONENTIAL filter in " + name);
+					}
+					meshopt_decodeFilterExp(out.data(), elements, elementSize);
+				}
+				else if (filter != "NONE")
+				{
+					throw mt_ex("Unknown filter " + filter + " in " + name);
+				}
+				return out;
+			}
+
+			const tg3_model &gltf;
+			std::vector<std::vector<byte>> decoded; ///< per view, empty if it is not compressed
+		};
+
 		/*! The parsed model, freed with the loader */
 		struct Gltf : tg3_model {
 			Gltf() : tg3_model{} {}
@@ -43,7 +256,7 @@ namespace mt::model {
 		 * Read an accessor as floats (normalized integers are converted to 0..1 / -1..1)
 		 * @return count * components values
 		 */
-		std::vector<float> readFloats(const tg3_model &gltf, int accessorIndex, int components)
+		std::vector<float> readFloats(const tg3_model &gltf, const BufferViews &views, int accessorIndex, int components)
 		{
 			if (accessorIndex < 0 || accessorIndex >= int(gltf.accessors_count))
 			{
@@ -67,12 +280,7 @@ namespace mt::model {
 			}
 
 			const auto &view = gltf.buffer_views[accessor.buffer_view];
-			if (view.buffer < 0 || view.buffer >= int(gltf.buffers_count))
-			{
-				throw mt_ex("Invalid buffer in buffer view " + std::to_string(accessor.buffer_view));
-			}
-
-			const auto &buffer = gltf.buffers[view.buffer].data;
+			const auto [data, viewLength] = views.bytes(accessor.buffer_view);
 			const int componentSize = tg3_component_size(accessor.component_type);
 			if (componentSize <= 0)
 			{
@@ -81,11 +289,11 @@ namespace mt::model {
 
 			const size_t elementSize = size_t(componentSize) * size_t(components);
 			const size_t stride = view.byte_stride ? size_t(view.byte_stride) : elementSize;
-			const size_t start = view.byte_offset + accessor.byte_offset;
+			const size_t start = accessor.byte_offset;
 
 			if (accessor.count > 0
-				&& (start + stride * (accessor.count - 1) + elementSize > view.byte_offset + view.byte_length
-					|| view.byte_offset + view.byte_length > buffer.count))
+				&& (start > viewLength || accessor.count - 1 > (viewLength - start) / stride
+					|| start + stride * (accessor.count - 1) + elementSize > viewLength))
 			{
 				throw mt_ex("Accessor " + std::to_string(accessorIndex) + " points outside its buffer");
 			}
@@ -95,7 +303,7 @@ namespace mt::model {
 
 			for (size_t i = 0; i < accessor.count; i++)
 			{
-				const unsigned char *element = buffer.data + start + stride * i;
+				const unsigned char *element = data + start + stride * i;
 				for (int c = 0; c < components; c++)
 				{
 					const unsigned char *value = element + size_t(c) * size_t(componentSize);
@@ -136,9 +344,9 @@ namespace mt::model {
 			return out;
 		}
 
-		std::vector<uint32_t> readIndices(const tg3_model &gltf, int accessorIndex)
+		std::vector<uint32_t> readIndices(const tg3_model &gltf, const BufferViews &views, int accessorIndex)
 		{
-			auto values = readFloats(gltf, accessorIndex, 1);
+			auto values = readFloats(gltf, views, accessorIndex, 1);
 			std::vector<uint32_t> out(values.size());
 			std::transform(values.begin(), values.end(), out.begin(), [](float value) { return uint32_t(value); });
 			return out;
@@ -183,7 +391,7 @@ namespace mt::model {
 
 		class Converter {
 		  public:
-			Converter(const tg3_model &gltf, import::Scene &target) : gltf(gltf), target(target) {}
+			Converter(const tg3_model &gltf, const BufferViews &views, import::Scene &target) : gltf(gltf), views(views), target(target) {}
 
 			void convert()
 			{
@@ -383,7 +591,7 @@ namespace mt::model {
 						}
 					}
 
-					auto matrices = readFloats(gltf, skin.inverse_bind_matrices, 16);
+					auto matrices = readFloats(gltf, views, skin.inverse_bind_matrices, 16);
 					if (matrices.size() < size_t(skin.joints_count) * 16)
 					{
 						throw mt_ex("The skin has too few inverse bind matrices");
@@ -473,7 +681,7 @@ namespace mt::model {
 						const auto &sampler = animation.samplers[channel.sampler];
 						const std::string interpolation = str(sampler.interpolation);
 						Channel out{
-							channel.target.node,		   path, readFloats(gltf, sampler.input, 1), {}, {}, interpolation == "STEP",
+							channel.target.node,		   path, readFloats(gltf, views, sampler.input, 1), {}, {}, interpolation == "STEP",
 							interpolation == "CUBICSPLINE"};
 
 						if (out.times.empty())
@@ -484,7 +692,7 @@ namespace mt::model {
 						const size_t expected = out.times.size() * (out.cubic ? 3 : 1);
 						if (out.path == "rotation")
 						{
-							auto values = readFloats(gltf, sampler.output, 4);
+							auto values = readFloats(gltf, views, sampler.output, 4);
 							for (size_t i = 0; i + 3 < values.size(); i += 4)
 							{
 								out.rotations.emplace_back(values[i + 3], values[i], values[i + 1], values[i + 2]);
@@ -496,7 +704,7 @@ namespace mt::model {
 						}
 						else
 						{
-							auto values = readFloats(gltf, sampler.output, 3);
+							auto values = readFloats(gltf, views, sampler.output, 3);
 							for (size_t i = 0; i + 2 < values.size(); i += 3)
 							{
 								out.vectors.emplace_back(values[i], values[i + 1], values[i + 2]);
@@ -563,14 +771,14 @@ namespace mt::model {
 				}
 				if (image.buffer_view >= 0 && image.buffer_view < int(gltf.buffer_views_count))
 				{
-					const auto &view = gltf.buffer_views[image.buffer_view];
-					if (view.buffer >= 0 && view.buffer < int(gltf.buffers_count))
+					try
 					{
-						const auto &buffer = gltf.buffers[view.buffer].data;
-						if (view.byte_offset + view.byte_length <= buffer.count)
-						{
-							return {buffer.data + view.byte_offset, buffer.data + view.byte_offset + view.byte_length};
-						}
+						const auto [data, length] = views.bytes(image.buffer_view);
+						return {data, data + length};
+					}
+					catch (const mt_exception &)
+					{
+						return {}; // like a missing image
 					}
 				}
 				const std::string uri = str(image.uri);
@@ -756,11 +964,13 @@ namespace mt::model {
 						throw mt_ex("Mesh " + meshName + " has no positions");
 					}
 
-					auto positions = readFloats(gltf, attribute("POSITION"), 3);
+					auto positions = readFloats(gltf, views, attribute("POSITION"), 3);
 					const size_t numVertices = positions.size() / 3;
-					std::vector<float> normals = attribute("NORMAL") >= 0 ? readFloats(gltf, attribute("NORMAL"), 3) : std::vector<float>();
+					std::vector<float> normals
+						= attribute("NORMAL") >= 0 ? readFloats(gltf, views, attribute("NORMAL"), 3) : std::vector<float>();
 					std::vector<float> uvs
-						= attribute("TEXCOORD_0") >= 0 ? readFloats(gltf, attribute("TEXCOORD_0"), 2) : std::vector<float>();
+						= attribute("TEXCOORD_0") >= 0 ? readFloats(gltf, views, attribute("TEXCOORD_0"), 2) : std::vector<float>();
+					textureTransform(primitive.material, uvs);
 					std::vector<float> joints, weights;
 					if (skinnedMesh)
 					{
@@ -768,8 +978,8 @@ namespace mt::model {
 						{
 							throw mt_ex("Skinned mesh " + meshName + " has no joints or weights");
 						}
-						joints = readFloats(gltf, attribute("JOINTS_0"), 4);
-						weights = readFloats(gltf, attribute("WEIGHTS_0"), 4);
+						joints = readFloats(gltf, views, attribute("JOINTS_0"), 4);
+						weights = readFloats(gltf, views, attribute("WEIGHTS_0"), 4);
 					}
 
 					if ((!normals.empty() && normals.size() != numVertices * 3) || (!uvs.empty() && uvs.size() != numVertices * 2)
@@ -802,7 +1012,7 @@ namespace mt::model {
 							// Skinned vertices are in the bind pose in the mesh node's space: like the bones' binds, they are
 							// placed with the node's world matrix (a Y-up root above the model turns them both)
 							vert.pos = glm::vec3(world * glm::vec4(pos, 1.0f));
-							vert.normal = normalMatrix * normal;
+							vert.normal = unit(normalMatrix * normal);
 							const auto &skin = gltf.skins[node.skin];
 							for (int i = 0; i < 4; i++)
 							{
@@ -822,7 +1032,7 @@ namespace mt::model {
 						else
 						{
 							vert.pos = glm::vec3(world * glm::vec4(pos, 1.0f));
-							vert.normal = normalMatrix * normal;
+							vert.normal = unit(normalMatrix * normal);
 							if (target.skinned)
 							{
 								vert.influences.push_back({nodeIndex.at(nodeIndexValue), 1.0f});
@@ -835,7 +1045,7 @@ namespace mt::model {
 					std::vector<uint32_t> indices;
 					if (primitive.indices >= 0)
 					{
-						indices = readIndices(gltf, primitive.indices);
+						indices = readIndices(gltf, views, primitive.indices);
 					}
 					else
 					{
@@ -866,7 +1076,7 @@ namespace mt::model {
 								glm::vec3 normal
 									= normals.empty() ? glm::vec3{0} : glm::vec3{normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2]};
 								framePositions.emplace_back(frameMatrix * glm::vec4(pos, 1.0f));
-								frameNormals.push_back(frameNormal * normal);
+								frameNormals.push_back(unit(frameNormal * normal));
 							}
 							out.framePositions.push_back(std::move(framePositions));
 							out.frameNormals.push_back(std::move(frameNormals));
@@ -877,7 +1087,45 @@ namespace mt::model {
 				}
 			}
 
+			/*! Unit length (quantized normals are not, and the node matrices can scale), zero stays zero */
+			static glm::vec3 unit(const glm::vec3 &normal)
+			{
+				const float length = glm::length(normal);
+				return length > 1e-12f ? normal / length : normal;
+			}
+
+			/**
+			 * KHR_texture_transform of the material's base color texture, applied to the texture coordinates (quantized
+			 * coordinates of KHR_mesh_quantization files are scaled back this way): uv' = offset + rotation * scale * uv
+			 */
+			void textureTransform(int materialIndex, std::vector<float> &uvs) const
+			{
+				if (materialIndex < 0 || materialIndex >= int(gltf.materials_count))
+				{
+					return;
+				}
+				const tg3_value *transform
+					= extension(gltf.materials[materialIndex].pbr_metallic_roughness.base_color_texture.ext, "KHR_texture_transform");
+				if (!transform)
+				{
+					return;
+				}
+				const tg3_value *offset = member(transform, "offset");
+				const tg3_value *scale = member(transform, "scale");
+				const float rotation = float(number(member(transform, "rotation"), 0.0));
+				const glm::vec2 move{float(number(offset, 0, 0.0)), float(number(offset, 1, 0.0))};
+				const glm::vec2 size{float(number(scale, 0, 1.0)), float(number(scale, 1, 1.0))};
+				const float c = std::cos(rotation), s = std::sin(rotation);
+				for (size_t i = 0; i + 1 < uvs.size(); i += 2)
+				{
+					const float u = uvs[i] * size.x, v = uvs[i + 1] * size.y;
+					uvs[i] = move.x + c * u + s * v;
+					uvs[i + 1] = move.y - s * u + c * v;
+				}
+			}
+
 			const tg3_model &gltf;
+			const BufferViews &views;
 			import::Scene &target;
 			std::map<int, std::string> materialNames{}; ///< material index -> name, the images are made once
 			std::vector<int> parents{};
@@ -936,6 +1184,12 @@ namespace mt::model {
 			throw mt_ex("Failed to load " + file->name + ": " + message);
 		}
 
+		if (hasExtension(gltf.extensions_required, gltf.extensions_required_count, "KHR_draco_mesh_compression"))
+		{
+			throw mt_ex("Draco compressed meshes (KHR_draco_mesh_compression) are not supported: " + file->name);
+		}
+		const BufferViews views(gltf);
+
 		import::Scene scene;
 		scene.name = std::filesystem::path(file->name).stem().string();
 		// glTF is Y-up and in meters: converted to Z-up and game units (1 unit = 1 inch, METERS_PER_UNIT), the reverse of
@@ -943,7 +1197,7 @@ namespace mt::model {
 		scene.axisConversion = glm::mat3_cast(glm::angleAxis(glm::radians(90.0f), glm::vec3{1, 0, 0}));
 		scene.unitScale = 1.0f / METERS_PER_UNIT;
 
-		Converter(gltf, scene).convert();
+		Converter(gltf, views, scene).convert();
 
 		if (scene.meshes.empty())
 		{

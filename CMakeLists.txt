@@ -220,6 +220,12 @@ add_library(bundled_tinygltf STATIC "libs/tinygltf/tiny_gltf_v3.c" "libs/tinyglt
 target_include_directories(bundled_tinygltf PUBLIC "libs/tinygltf")
 set_target_properties(bundled_tinygltf PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF FOLDER ${BUNDLED_TARGETS_FOLDER})
 
+# meshoptimizer (vendored codec files only, EXT_meshopt_compression / KHR_meshopt_compression in glTF)
+add_library(bundled_meshoptimizer STATIC "libs/meshoptimizer/vertexcodec.cpp" "libs/meshoptimizer/indexcodec.cpp"
+	"libs/meshoptimizer/vertexfilter.cpp" "libs/meshoptimizer/meshoptimizer.h")
+target_include_directories(bundled_meshoptimizer PUBLIC "libs/meshoptimizer")
+set_target_properties(bundled_meshoptimizer PROPERTIES FOLDER ${BUNDLED_TARGETS_FOLDER})
+
 # ufbx (vendored single file library, FBX and OBJ loading)
 add_library(bundled_ufbx STATIC "libs/ufbx/ufbx.c" "libs/ufbx/ufbx.h")
 target_include_directories(bundled_ufbx PUBLIC "libs/ufbx")
@@ -250,7 +256,7 @@ target_include_directories(ModelToolLib PUBLIC "src/lib")
 # mt_version.h: the version for the programs (window title, mt --version)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/mt_version.h.in" "${CMAKE_BINARY_DIR}/generated/mt_version.h" @ONLY)
 target_include_directories(ModelToolLib PUBLIC "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(ModelToolLib PUBLIC glm bundled_minizip PRIVATE bundled_tinygltf bundled_ufbx)
+target_link_libraries(ModelToolLib PUBLIC glm bundled_minizip PRIVATE bundled_tinygltf bundled_ufbx bundled_meshoptimizer)
 
 add_executable(ModelToolCLI "src/cli/main.cpp" ${MODEL_TOOL_CLI_SRC})
 set_target_properties(ModelToolCLI PROPERTIES OUTPUT_NAME "mt")
@@ -335,7 +341,7 @@ if (test)
     add_executable(mt_test ${ALL_SOURCES})
     add_dependencies(mt_test ModelTool)
     target_include_directories(mt_test PRIVATE "src/app" "src/cli")
-    target_link_libraries(mt_test PUBLIC ${MTLINK_LIBRARIES})
+    target_link_libraries(mt_test PUBLIC ${MTLINK_LIBRARIES} bundled_meshoptimizer)
 
     if (GTest_FOUND)
         target_link_libraries(mt_test PUBLIC GTest::gtest GTest::gtest_main)
