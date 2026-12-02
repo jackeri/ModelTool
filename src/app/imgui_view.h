@@ -96,6 +96,11 @@ namespace mt {
 		void drawExportAllWindow();
 
 		/**
+		 * Window of Export > Write embedded textures: game folder, format, base folder to write to
+		 */
+		void drawTexturesWindow();
+
+		/**
 		 * Handle the keyboard shortcuts (not while typing into a text field)
 		 */
 		void handleShortcuts();
@@ -168,6 +173,7 @@ namespace mt {
 		bool showSettings = false;			///< the settings window is open
 		float settingsFontSize = 0;			///< settings: font size while the slider is dragged
 		bool showExportAll = false;			///< the export all window is open
+		bool showTextures = false;			///< the write embedded textures window is open
 		std::string exportFolder{};			///< export all: output folder
 		std::string exportName{};			///< export all: file name without the extension
 		std::vector<bool> exportSelected{}; ///< export all: selected formats

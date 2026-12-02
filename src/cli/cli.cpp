@@ -10,6 +10,7 @@
 #include "weld.h"
 #include "mesh_tools.h"
 #include "mesh_optimize.h"
+#include "texture_export.h"
 #include "model_gltf_write.h"
 #include "shader_script.h"
 #include "player.h"
@@ -55,6 +56,7 @@ namespace mt::cli {
 			bool simplify = false;					  ///< --simplify was given
 			model::SimplifyOptions simplifyOptions{}; ///< --simplify ratio[:error]
 			bool optimizeMeshes = false;			  ///< --optimize-meshes
+			model::TextureExportOptions textures{};	  ///< --textures folder, --texture-format, --all-shaders
 			bool caseSensitive = false;				  ///< --case-sensitive
 			bool lod = false;						  ///< --lod
 			bool pose = false;						  ///< --pose was given
@@ -231,6 +233,27 @@ namespace mt::cli {
 				else if (arg == "--optimize-meshes")
 				{
 					options.optimizeMeshes = true;
+				}
+				else if (arg == "--textures")
+				{
+					options.textures.folder = value();
+					if (options.textures.folder.empty())
+					{
+						throw UsageError("--textures needs a folder, like models/mymodel");
+					}
+				}
+				else if (arg == "--texture-format")
+				{
+					const std::string format = tools::lowercase(value());
+					if (format != "tga" && format != "jpg")
+					{
+						throw UsageError("Invalid texture format, expected tga or jpg: " + format);
+					}
+					options.textures.format = format == "jpg" ? model::TextureFormat::JPG : model::TextureFormat::TGA;
+				}
+				else if (arg == "--all-shaders")
+				{
+					options.textures.allShaders = true;
 				}
 				else if (arg == "--pose")
 				{
@@ -808,6 +831,36 @@ namespace mt::cli {
 				throw mt_ex("The levels of detail can not be calculated for this model");
 			}
 
+			if (!options.textures.folder.empty())
+			{
+				// Under the first base folder, else the current folder
+				std::string root = ".";
+				for (const auto &base : options.basePaths)
+				{
+					std::error_code error;
+					if (std::filesystem::is_directory(base, error))
+					{
+						root = base;
+						break;
+					}
+				}
+				size_t written = 0;
+				for (auto &part : parts)
+				{
+					const auto textures = model::exportTextures(*part.model, options.textures);
+					model::writeTextureFiles(root, textures);
+					for (const auto &file : textures.files)
+					{
+						out << "Wrote " << (std::filesystem::path(root) / file.first).generic_string() << "\n";
+					}
+					written += textures.files.size();
+				}
+				if (written == 0)
+				{
+					out << "The model carries no textures to write\n";
+				}
+			}
+
 			bool bodyOnlyNoted = false;
 			for (size_t i = 1; i < options.arguments.size(); i++)
 			{
@@ -950,6 +1003,12 @@ namespace mt::cli {
 			   "                        vertex fetch (the shape stays the same)\n"
 			   "  --lod                 convert: calculate the level of detail collapse maps\n"
 			   "  --save-hitboxes file  convert: write the hitboxes\n"
+			   "  --textures folder     convert: write the textures the model carries (glTF) as game textures in the\n"
+			   "                        game folder (like models/mymodel) under the first --base folder (else the\n"
+			   "                        current folder), point the materials at them, and write a shader script\n"
+			   "                        (scripts/<folder name>.shader) for the two sided and alpha materials\n"
+			   "  --texture-format tga|jpg  convert: format of --textures (default tga; images with alpha stay tga)\n"
+			   "  --all-shaders         convert: with --textures a shader for every material\n"
 			   "  --case-sensitive      only find files with the exact case of their names (the game ignores the case)\n"
 			   "  --help, --version\n";
 	}

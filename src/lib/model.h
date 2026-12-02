@@ -51,6 +51,24 @@ namespace mt {
 
 	// forward declaration
 	namespace model {
+		/*! How a material is drawn, for formats that say it (glTF); the game formats leave it to the shader scripts */
+		struct MaterialSettings {
+			enum class Alpha
+			{
+				Opaque, ///< alpha ignored
+				Mask,	///< pixels under the cutoff are not drawn (alphaFunc)
+				Blend	///< blended with what is behind (blendFunc blend)
+			};
+			bool twoSided = false;		 ///< both sides drawn (cull none)
+			Alpha alpha = Alpha::Opaque; ///< use of the texture alpha
+			float alphaCutoff = 0.5f;	 ///< Mask: alpha below this is not drawn
+
+			bool operator==(const MaterialSettings &other) const
+			{
+				return twoSided == other.twoSided && alpha == other.alpha && alphaCutoff == other.alphaCutoff;
+			}
+		};
+
 		struct Hitbox;
 
 		/*! Named animation sequence, a range of frames in the model (like the entries of an .aninc file) */
@@ -218,9 +236,10 @@ namespace mt {
 		std::string name;								   ///< Name of this model
 		std::vector<model::Animation> animations{};		   ///< Animation sequences defined for this model
 		std::map<std::string, std::vector<byte>> images{}; ///< material -> image file (PNG / JPEG) carried in the model (glTF)
-		int currentFrame = FRAME_BIND_POSE;				   ///< Currently used frame
-		int firstExportFrame = 0;						   ///< first frame written by the exporters
-		int lastExportFrame = -1;						   ///< last frame written by the exporters, -1 for the last frame
+		std::map<std::string, model::MaterialSettings> materialSettings{}; ///< material -> how it is drawn (glTF), if not opaque one sided
+		int currentFrame = FRAME_BIND_POSE;								   ///< Currently used frame
+		int firstExportFrame = 0;										   ///< first frame written by the exporters
+		int lastExportFrame = -1;										   ///< last frame written by the exporters, -1 for the last frame
 	};
 
 }

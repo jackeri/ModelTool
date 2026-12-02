@@ -174,6 +174,26 @@ TEST(CliTest, Convert)
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--simplify", "2"}).code, cli::EXIT_USAGE);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--simplify", "0.5:x"}).code, cli::EXIT_USAGE);
 
+	// Embedded textures (a glb with the robot's texture) written as game textures for an MD3
+	ASSERT_EQ(run({"--base", "data", "convert", "models/players/robot/lower.md3", "tmp/cli/robot.glb", "--skin",
+				   "models/players/robot/lower_red.skin"})
+				  .code,
+			  cli::EXIT_OK);
+	std::filesystem::create_directories("tmp/cli/base");
+	auto textured = run({"--base", "tmp/cli/base", "convert", "tmp/cli/robot.glb", "tmp/cli/robot.md3", "--textures", "models/robot2"});
+	ASSERT_EQ(textured.code, cli::EXIT_OK) << textured.err;
+	EXPECT_TRUE(contains(textured.out, "Wrote tmp/cli/base/models/robot2/"));
+	EXPECT_TRUE(contains(run({"info", "tmp/cli/robot.md3"}).out, "material models/robot2/"));
+	bool tga = false;
+	for (const auto &entry : std::filesystem::directory_iterator("tmp/cli/base/models/robot2"))
+	{
+		tga = tga || entry.path().extension() == ".tga";
+	}
+	EXPECT_TRUE(tga);
+	EXPECT_TRUE(
+		contains(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--textures", "models/t"}).out, "carries no textures"));
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--texture-format", "png"}).code, cli::EXIT_USAGE);
+
 	// Errors
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.xyz"}).code, cli::EXIT_FAILED);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--frames", "0:5"}).code, cli::EXIT_FAILED);

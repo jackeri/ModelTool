@@ -329,6 +329,7 @@ namespace mt::model::import {
 		}
 
 		model->images = std::move(scene.images);
+		model->materialSettings = std::move(scene.materialSettings);
 		return model.release();
 	}
 }

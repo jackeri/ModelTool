@@ -99,6 +99,8 @@ Every binary loader checks the file against its size, so broken files give an er
 - **Hitboxes**: boxes, spheres, cylinders and capsules on bones, with a list and an editor (name, bone, head
   modifier, shape, location, rotation, size), add / duplicate / delete
 - Export to every writable format, one format at a time or "Export all" into a folder
+- Write embedded textures (glTF images and colors) into a base folder as game textures (TGA / JPG), with a shader
+  script for the two sided and alpha materials; the materials then use them
 - **glTF import of images and colors**: embedded images (in the GLB buffer or a data URI) are shown as the textures,
   tinted with the material's base color; a material with only a color gets a small image of that color (the tool has
   no material colors). The images stay with the model and are written again by the glTF export
@@ -209,7 +211,7 @@ mt [--base folder]... <command> [options]
 
   --animation file, --hitboxes file, --frames first:last, --scale s, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
-  --optimize, --simplify ratio[:error], --optimize-meshes, --lod, --save-hitboxes file, --case-sensitive, --help, --version
+  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --case-sensitive, --help, --version
 ```
 
 ```
@@ -221,6 +223,12 @@ mt --base etmain convert characters/temperate/axis/soldier.char soldier.glb --po
 `--simplify 0.5` keeps half of the triangles of every mesh unless the shape changes more than 1 % of the mesh size
 first (`--simplify 0.3:0.02` allows 2 %); `--optimize-meshes` reorders the triangles and vertices for the GPU (the
 shape stays). Both work on any format, from any input to any output, and apply to the main model (a `.char`: the body).
+`--textures models/mymodel` writes the textures a glTF model carries (embedded images, colors) as game textures:
+`models/mymodel/<name>.tga` under the first `--base` folder (else the current folder), with game safe names (lowercase,
+no spaces, within 63 characters), and points the materials at them, so an MDM / MD3 / MDC export uses them as shader
+names. Materials that are two sided or use the alpha (glTF `doubleSided`, `alphaMode` MASK / BLEND) get a shader in
+`scripts/mymodel.shader` (`cull none`, `alphaFunc GE128`, `blendFunc blend`); `--all-shaders` writes one for every
+material. `--texture-format jpg` writes JPEG for the images without alpha. In the app: Export > Write embedded textures.
 `--frames first:last` includes both frames (`0:40` writes 41). `--pose` replaces the frames with one posed frame,
 from the first `--frames` frame (else frame 0).
 
@@ -272,7 +280,7 @@ cmake --build build --config Release
 | [GLFW](https://github.com/glfw/glfw)                              | 3.4                                                                                 | Window, input, OpenGL context                       | zlib                              | submodule `libs/glfw`              |
 | [glad](https://github.com/Dav1dde/glad)                           | 2.0.8 (generated, GL 4.1 core)                                                      | OpenGL loader                                       | WTFPL / CC0, Apache-2.0 (Khronos) | generated files `libs/glad`        |
 | [GLM](https://github.com/g-truc/glm)                              | 0.9.9.8                                                                             | Math                                                | MIT                               | submodule `libs/glm`               |
-| [stb](https://github.com/nothings/stb)                            | stb_image 2.30, stb_image_write 1.16                                                | Loading textures, writing screenshots               | MIT / public domain               | submodule `libs/stb`               |
+| [stb](https://github.com/nothings/stb)                            | stb_image 2.30, stb_image_write 1.16                                                | Loading textures, writing screenshots and textures  | MIT / public domain               | submodule `libs/stb`               |
 | [spdlog](https://github.com/gabime/spdlog)                        | 1.14.1                                                                              | Logging                                             | MIT                               | submodule `libs/spdlog`            |
 | [tinygltf](https://github.com/syoyo/tinygltf)                     | 3.0.1 (C11)                                                                         | glTF and GLB import                                 | MIT                               | submodule `libs/tinygltf`          |
 | [ufbx](https://github.com/ufbx/ufbx)                              | 0.23.1                                                                              | FBX and OBJ import                                  | MIT / public domain               | vendored `libs/ufbx`               |

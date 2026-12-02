@@ -21,19 +21,83 @@ namespace mt::io {
 		return true;
 	}
 
+	namespace {
+		bool validImage(const Image &image)
+		{
+			return image.width > 0 && image.height > 0 && image.pixels.size() >= size_t(image.width) * size_t(image.height) * 4;
+		}
+
+		void append(void *context, void *data, int size)
+		{
+			auto *target = static_cast<std::vector<byte> *>(context);
+			target->insert(target->end(), static_cast<byte *>(data), static_cast<byte *>(data) + size);
+		}
+
+		/*! The pixels without their alpha */
+		std::vector<byte> rgb(const Image &image)
+		{
+			std::vector<byte> out;
+			out.reserve(size_t(image.width) * size_t(image.height) * 3);
+			for (size_t p = 0; p + 3 < image.pixels.size(); p += 4)
+			{
+				out.insert(out.end(), {image.pixels[p], image.pixels[p + 1], image.pixels[p + 2]});
+			}
+			return out;
+		}
+	}
+
 	std::vector<byte> encodePNG(const Image &image)
 	{
 		std::vector<byte> out;
-		if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * size_t(image.height) * 4)
+		if (!validImage(image))
 		{
 			return out;
 		}
-		stbi_write_png_to_func(
-			[](void *context, void *data, int size) {
-				auto *target = static_cast<std::vector<byte> *>(context);
-				target->insert(target->end(), static_cast<byte *>(data), static_cast<byte *>(data) + size);
-			},
-			&out, image.width, image.height, 4, image.pixels.data(), image.width * 4);
+		stbi_write_png_to_func(append, &out, image.width, image.height, 4, image.pixels.data(), image.width * 4);
+		return out;
+	}
+
+	bool hasAlpha(const Image &image)
+	{
+		for (size_t p = 3; p < image.pixels.size(); p += 4)
+		{
+			if (image.pixels[p] != 255)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	std::vector<byte> encodeTGA(const Image &image)
+	{
+		std::vector<byte> out;
+		if (!validImage(image))
+		{
+			return out;
+		}
+		// stb writes RLE by default (stbi_write_tga_with_rle)
+		if (hasAlpha(image))
+		{
+			stbi_write_tga_to_func(append, &out, image.width, image.height, 4, image.pixels.data());
+		}
+		else
+		{
+			const auto pixels = rgb(image);
+			stbi_write_tga_to_func(append, &out, image.width, image.height, 3, pixels.data());
+		}
+		return out;
+	}
+
+	std::vector<byte> encodeJPG(const Image &image, int quality)
+	{
+		std::vector<byte> out;
+		if (!validImage(image))
+		{
+			return out;
+		}
+		const auto pixels = rgb(image);
+		stbi_write_jpg_to_func(append, &out, image.width, image.height, 3, pixels.data(), std::clamp(quality, 1, 100));
 		return out;
 	}
 

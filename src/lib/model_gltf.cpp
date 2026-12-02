@@ -923,6 +923,19 @@ namespace mt::model {
 					name = keepImage(name, index, mt::io::encodePNG(pixels));
 				}
 
+				// Two sided and alpha, for the shaders made for the material
+				MaterialSettings settings;
+				settings.twoSided = material.double_sided != 0;
+				const std::string alphaMode = str(material.alpha_mode);
+				settings.alpha = alphaMode == "MASK"	? MaterialSettings::Alpha::Mask
+								 : alphaMode == "BLEND" ? MaterialSettings::Alpha::Blend
+														: MaterialSettings::Alpha::Opaque;
+				settings.alphaCutoff = settings.alpha == MaterialSettings::Alpha::Mask ? float(material.alpha_cutoff) : 0.5f;
+				if (!(settings == MaterialSettings{}))
+				{
+					target.materialSettings[name] = settings;
+				}
+
 				materialNames[index] = name;
 				return name;
 			}

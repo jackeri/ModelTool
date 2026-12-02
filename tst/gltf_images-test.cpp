@@ -110,11 +110,18 @@ TEST(GltfImagesTest, ColorsAndTints)
 
 	// The material's name comes before the image's name (it is the shader name of the game formats)
 	auto named = twoTriangles(R"([{"name":"paint","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},
-		{"name":"models/players/body","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}])");
+		{"name":"models/players/body","doubleSided":true,"alphaMode":"MASK","alphaCutoff":0.25,
+		 "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}])");
 	named.replace(named.find(R"("images":[{)"), 11, R"("images":[{"name":"texture_0",)");
 	auto materials = loadFile("named.gltf", named);
 	EXPECT_EQ(dynamic_cast<morph::MorphModel &>(*materials).meshes[1].materialName, "models/players/body");
 	EXPECT_EQ(decoded(materials->images.at("models/players/body")).pixels[0], 200);
+	// Two sided and alpha are kept for the shaders of written textures; opaque one sided materials have no entry
+	ASSERT_EQ(materials->materialSettings.size(), 1);
+	const auto &settings = materials->materialSettings.at("models/players/body");
+	EXPECT_TRUE(settings.twoSided);
+	EXPECT_EQ(settings.alpha, MaterialSettings::Alpha::Mask);
+	EXPECT_FLOAT_EQ(settings.alphaCutoff, 0.25f);
 	// Without a material name the image's name
 	auto imageNamed = twoTriangles(R"([{"name":"paint","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},
 		{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}])");

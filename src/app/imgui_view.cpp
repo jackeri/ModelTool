@@ -22,6 +22,7 @@
 #include "weld.h"
 #include "mesh_tools.h"
 #include "mesh_optimize.h"
+#include "texture_export.h"
 #include "morph_model.h"
 
 #include <filesystem>
@@ -162,6 +163,7 @@ namespace mt {
 		drawSimplifyWindow();
 		drawSettingsWindow();
 		drawExportAllWindow();
+		drawTexturesWindow();
 
 		// We might need to execute some ImGui code out of menus or a window for example, this is here for that
 		if (!m_lateExecution.empty())
@@ -1069,6 +1071,16 @@ namespace mt {
 		}
 
 		ImGui::Separator();
+		const bool carriesImages
+			= !state.model->images.empty() || std::any_of(state.attachments.begin(), state.attachments.end(), [](const auto &attachment) {
+				  return attachment.model && !attachment.model->images.empty();
+			  });
+		if (ImGui::MenuItem(ICON_FA_FILE_IMAGE_O " Write embedded textures...", nullptr, false, carriesImages))
+		{
+			showTextures = true;
+		}
+		ImGui::SetItemTooltip("Write the textures the model carries (from glTF) into a base folder as game textures, with "
+							  "shaders for the two sided and alpha materials; the materials then use them, for the game formats");
 		if (ImGui::MenuItem(ICON_FA_DOWNLOAD " Export all..."))
 		{
 			showExportAll = true;
@@ -1079,6 +1091,104 @@ namespace mt {
 		}
 
 		ImGui::EndMenu();
+	}
+
+	void ImGuiView::drawTexturesWindow()
+	{
+		auto &state = singleton<State>();
+		if (!showTextures || !state.model)
+		{
+			showTextures = false;
+			return;
+		}
+
+		static std::string folder;
+		static int format = 0;
+		static bool allShaders = false;
+		static int base = 0;
+		if (folder.empty())
+		{
+			const std::string stem = tools::lowercase(std::filesystem::path(state.modelPath).stem().string());
+			folder = "models/" + (stem.empty() ? std::string("mymodel") : stem);
+		}
+		std::vector<std::string> bases;
+		for (const auto &path : state.basePaths)
+		{
+			std::error_code error;
+			if (std::filesystem::is_directory(path, error))
+			{
+				bases.push_back(path);
+			}
+		}
+		base = std::clamp(base, 0, std::max(int(bases.size()) - 1, 0));
+
+		ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		if (ImGui::Begin("Write embedded textures", &showTextures, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+		{
+			ImGui::TextDisabled("The images the model carries become <folder>/<name>.tga (or .jpg) in the base folder,\n"
+								"the materials point at them, and scripts/<folder name>.shader gets the materials that\n"
+								"are two sided or use the alpha. Export the model afterwards.");
+			if (bases.empty())
+			{
+				ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "Add a base folder (a folder, not a pk3) to write into.");
+			}
+			else
+			{
+				ImGui::Combo(
+					"Base folder", &base,
+					[](void *data, int index) { return (*static_cast<std::vector<std::string> *>(data))[size_t(index)].c_str(); }, &bases,
+					int(bases.size()));
+			}
+			ImGui::InputText("Game folder", &folder);
+			const char *formats[] = {"TGA", "JPG (images with alpha stay TGA)"};
+			ImGui::Combo("Format", &format, formats, IM_ARRAYSIZE(formats));
+			ImGui::Checkbox("A shader for every material", &allShaders);
+
+			ImGui::BeginDisabled(bases.empty());
+			if (ImGui::Button("Write"))
+			{
+				auto logger = spdlog::get(MT_LOGGER);
+				try
+				{
+					model::TextureExportOptions options;
+					options.folder = folder;
+					options.format = format == 1 ? model::TextureFormat::JPG : model::TextureFormat::TGA;
+					options.allShaders = allShaders;
+					size_t files = 0;
+					auto write = [&](Model &target) {
+						const auto textures = model::exportTextures(target, options);
+						model::writeTextureFiles(bases[size_t(base)], textures);
+						for (const auto &file : textures.files)
+						{
+							logger->info("Wrote {}", (std::filesystem::path(bases[size_t(base)]) / file.first).generic_string());
+						}
+						files += textures.files.size();
+					};
+					write(*state.model);
+					for (auto &attachment : state.attachments)
+					{
+						if (attachment.model)
+						{
+							write(*attachment.model);
+						}
+					}
+					logger->info("Wrote {} files; the materials now use the game textures", files);
+					state.textures.loadShaders(state.filesystem);
+				}
+				catch (const std::exception &ex)
+				{
+					logger->error("Writing the textures failed: {}", ex.what());
+				}
+				showTextures = false;
+			}
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel"))
+			{
+				showTextures = false;
+			}
+		}
+		ImGui::End();
 	}
 
 	void ImGuiView::drawExportAllWindow()
