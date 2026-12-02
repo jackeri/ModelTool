@@ -101,6 +101,16 @@ namespace mt {
 		void drawTexturesWindow();
 
 		/**
+		 * Undo the last change of the main model
+		 */
+		void undo();
+
+		/**
+		 * Redo the last undone change
+		 */
+		void redo();
+
+		/**
 		 * Handle the keyboard shortcuts (not while typing into a text field)
 		 */
 		void handleShortcuts();

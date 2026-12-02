@@ -112,10 +112,33 @@ namespace mt {
 		ImGui_ImplGlfw_NewFrame();
 		ImGui::NewFrame();
 		ImGuizmo::BeginFrame();
+
+		// An interaction (click, key press) may change the model: keep a copy for undo, before any panel runs
+		auto &state = singleton<State>();
+		if (state.model && !state.history.active())
+		{
+			bool input = false;
+			for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END && !input; key++)
+			{
+				// Not the wheel: zooming changes nothing, and a copy per wheel step would be slow on big models
+				input = key != ImGuiKey_MouseWheelX && key != ImGuiKey_MouseWheelY && ImGui::IsKeyPressed(ImGuiKey(key), false);
+			}
+			if (input)
+			{
+				state.history.begin(*state.model);
+			}
+		}
 	}
 
 	void ImGuiView::endFrame()
 	{
+		// The interaction ends when nothing is held: a drag or a text edit is one undo step
+		auto &state = singleton<State>();
+		if (state.history.active() && !ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing() && !ImGui::IsAnyMouseDown())
+		{
+			state.history.end();
+		}
+
 		ImGui::Render();
 
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -338,7 +361,9 @@ namespace mt {
 						logger->info("Selected filename: {}", file);
 						try
 						{
-							model::Hitbox::loadHitboxes(state.filesystem.loadFile(file), *state.model->getHitboxes());
+							auto loaded = state.filesystem.loadFile(file);
+							state.history.record(*state.model, "Load hitboxes");
+							model::Hitbox::loadHitboxes(loaded, *state.model->getHitboxes());
 						}
 						catch (const std::exception &ex)
 						{
@@ -358,7 +383,9 @@ namespace mt {
 							auto *model = dynamic_cast<model::skeletal::SkeletalModel *>(state.model.get());
 							if (model)
 							{
-								model::loadTags(*model, state.filesystem.loadFile(file));
+								auto loaded = state.filesystem.loadFile(file);
+								state.history.record(*model, "Load tags");
+								model::loadTags(*model, loaded);
 							}
 						}
 						catch (const std::exception &ex)
@@ -508,9 +535,22 @@ namespace mt {
 			return;
 		}
 
+		const std::string undoText = ICON_FA_UNDO " Undo" + (state.history.canUndo() ? " " + state.history.undoLabel() : std::string());
+		if (ImGui::MenuItem(undoText.c_str(), shortcutLabel("Ctrl+Z").c_str(), false, model && state.history.canUndo()))
+		{
+			undo();
+		}
+		const std::string redoText = ICON_FA_REPEAT " Redo" + (state.history.canRedo() ? " " + state.history.redoLabel() : std::string());
+		if (ImGui::MenuItem(redoText.c_str(), shortcutLabel("Ctrl+Shift+Z").c_str(), false, model && state.history.canRedo()))
+		{
+			redo();
+		}
+		ImGui::Separator();
+
 		if (ImGui::BeginMenu("Recalculate normals", model != nullptr))
 		{
 			auto recalculate = [&](model::NormalMode mode) {
+				state.edited("Recalculate normals");
 				if (!model::calculateNormals(*model, mode))
 				{
 					logger->warn("The model has no bind pose or frames to calculate the normals from");
@@ -537,6 +577,7 @@ namespace mt {
 
 		if (ImGui::MenuItem("Calculate LOD", nullptr, false, model != nullptr))
 		{
+			state.edited("Calculate LOD");
 			try
 			{
 				if (model::calculateLod(*model))
@@ -556,6 +597,7 @@ namespace mt {
 
 		if (ImGui::MenuItem("Optimize vertices", nullptr, false, skeletal != nullptr))
 		{
+			state.edited("Optimize vertices");
 			logger->info("Removed {} duplicate vertices", model::skeletal::optimizeVertices(*skeletal));
 		}
 
@@ -566,6 +608,7 @@ namespace mt {
 
 		if (ImGui::MenuItem("Bake skin into the model", nullptr, false, model != nullptr && state.hasSkins()))
 		{
+			state.edited("Bake skin");
 			logger->info("The skin shaders are now the materials of {} meshes", state.bakeSkins());
 		}
 		ImGui::SetItemTooltip("Write the skin's shaders into the mesh materials (also of the attached models), so an "
@@ -585,6 +628,7 @@ namespace mt {
 			};
 			if (ImGui::MenuItem("Merge meshes with the same material"))
 			{
+				state.edited("Merge meshes");
 				run([&] {
 					logger->info("Merged {} meshes into others; calculate the LOD again if the model uses it",
 								 model::mergeMeshesByMaterial(*model));
@@ -598,6 +642,7 @@ namespace mt {
 			ImGui::SetItemTooltip("Fewer triangles (meshoptimizer): keeps the shape and the texture seams as well as it can");
 			if (ImGui::MenuItem("Optimize triangle and vertex order"))
 			{
+				state.edited("Optimize meshes");
 				run([&] {
 					logger->info("Reordered {} meshes for the vertex cache, overdraw and vertex fetch; calculate the LOD again if the "
 								 "model uses it",
@@ -610,20 +655,24 @@ namespace mt {
 				const std::string label = std::string("Mirror ") + "XYZ"[axis];
 				if (ImGui::MenuItem(label.c_str()))
 				{
+					state.edited("Mirror");
 					run([&] { model::mirrorModel(*model, axis); });
 				}
 			}
 			ImGui::Separator();
 			if (ImGui::MenuItem("Flip all normals"))
 			{
+				state.edited("Flip normals");
 				run([&] { model::flipNormals(*model); });
 			}
 			if (ImGui::MenuItem("Reverse the winding of all meshes"))
 			{
+				state.edited("Reverse winding");
 				run([&] { model::reverseWinding(*model); });
 			}
 			if (ImGui::MenuItem("Flip texture V of all meshes"))
 			{
+				state.edited("Flip texture V");
 				run([&] { model::flipTexCoords(*model, -1, false, true); });
 			}
 			ImGui::EndMenu();
@@ -639,6 +688,7 @@ namespace mt {
 
 		if (ImGui::MenuItem("Apply transform", nullptr, false, model != nullptr))
 		{
+			state.edited("Apply transform");
 			model::bakeTransform(*model);
 			state.frameCamera = true;
 			logger->info("The transform is now part of the model data");
@@ -646,17 +696,20 @@ namespace mt {
 
 		if (ImGui::MenuItem("Bake pose", nullptr, false, skeletal && model->currentFrame >= 0 && model->hasFrames()))
 		{
+			state.edited("Bake pose");
 			model::skeletal::bakeBindPose(*skeletal, model->currentFrame);
 			logger->info("Frame {} is now the bind pose", model->currentFrame);
 		}
 
 		if (ImGui::MenuItem("Bake tags", nullptr, false, skeletal != nullptr))
 		{
+			state.edited("Bake tags");
 			logger->info("Baked {} bones into tags", model::skeletal::bakeTags(*skeletal));
 		}
 
 		if (ImGui::MenuItem("Reorganize armature", nullptr, false, skeletal != nullptr))
 		{
+			state.edited("Reorganize armature");
 			try
 			{
 				logger->info("Moved {} bones to the default armature order", model::et::reorganizeArmature(*skeletal));
@@ -809,6 +862,7 @@ namespace mt {
 
 			if (ImGui::Button("Apply"))
 			{
+				state.edited("Scale bounds");
 				model::skeletal::scaleBounds(*state.model, scale, model::skeletal::BoundsAxes(axes));
 				logger->info("Scaled the bounds by {}", scale);
 				showScaleBounds = false;
@@ -849,6 +903,7 @@ namespace mt {
 
 			if (ImGui::Button("Apply"))
 			{
+				state.edited("Weld vertices");
 				auto logger = spdlog::get(MT_LOGGER);
 				try
 				{
@@ -948,6 +1003,7 @@ namespace mt {
 
 			if (ImGui::Button("Apply"))
 			{
+				state.edited("Simplify");
 				auto logger = spdlog::get(MT_LOGGER);
 				try
 				{
@@ -1147,6 +1203,7 @@ namespace mt {
 			ImGui::BeginDisabled(bases.empty());
 			if (ImGui::Button("Write"))
 			{
+				state.edited("Write embedded textures");
 				auto logger = spdlog::get(MT_LOGGER);
 				try
 				{
@@ -1425,6 +1482,26 @@ namespace mt {
 			true);
 	}
 
+	void ImGuiView::undo()
+	{
+		auto &state = singleton<State>();
+		const std::string label = state.history.undoLabel();
+		if (state.model && state.history.undo(*state.model))
+		{
+			logger->info("Undo {}", label);
+		}
+	}
+
+	void ImGuiView::redo()
+	{
+		auto &state = singleton<State>();
+		const std::string label = state.history.redoLabel();
+		if (state.model && state.history.redo(*state.model))
+		{
+			logger->info("Redo {}", label);
+		}
+	}
+
 	void ImGuiView::handleShortcuts()
 	{
 		auto &io = ImGui::GetIO();
@@ -1440,6 +1517,14 @@ namespace mt {
 		if (pressed(ImGuiMod_Ctrl | ImGuiKey_O))
 		{
 			openModelFromDisk();
+		}
+		if (pressed(ImGuiMod_Ctrl | ImGuiKey_Z))
+		{
+			undo();
+		}
+		if (pressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z) || pressed(ImGuiMod_Ctrl | ImGuiKey_Y))
+		{
+			redo();
 		}
 		if (pressed(ImGuiMod_Ctrl | ImGuiKey_Comma))
 		{
@@ -1475,6 +1560,7 @@ namespace mt {
 			view.editTarget = EditTarget::None;
 			view.selectedTag = -1;
 			view.selectedHitbox = -1;
+			view.selectedBone = -1;
 		}
 		if (pressed(ImGuiKey_W))
 		{

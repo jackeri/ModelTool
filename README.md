@@ -81,6 +81,11 @@ Every binary loader checks the file against its size, so broken files give an er
 
 ### Editing
 
+- Undo and redo (Edit menu, Ctrl+Z / Ctrl+Shift+Z) of every change of the main model: a drag or a text edit is one step
+- Pose bones of skeletal models: click a bone in the Bones list, or its joint in the scene with the skeleton shown, and
+  rotate (R) or move (G) it with the gizmo in the shown frame; the bones under it follow. The toolbar chooses the frames
+  the change goes to (this frame, the played range or all frames; in each frame the bone turns the same in its own
+  space, like an animation layer) and the frames before and after that blend it in and out (Ease)
 - Model: name, transform (location, rotation, scale), export frame range
 - Meshes (rename, material, remove, flip normals, reverse winding, flip texture U / V), tags (add, remove, rename,
   move to another bone), bones (rename, use as tag, torso weight), animation
@@ -147,6 +152,7 @@ Every binary loader checks the file against its size, so broken files give an er
 | Ctrl+O                        | Open model (Cmd on macOS)                                      |
 | Ctrl+,                        | Settings                                                       |
 | Ctrl+Q                        | Quit                                                           |
+| Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y | Undo / redo a change of the model                              |
 | Space                         | Play / pause                                                   |
 | F                             | Frame the model                                                |
 | W / T / N / L                 | Wireframe / textures / interpolation / dynamic level of detail |
@@ -154,7 +160,7 @@ Every binary loader checks the file against its size, so broken files give an er
 | Alt+O / Alt+T / Alt+S / Alt+N | Grid / tags / skeleton / normals                               |
 | Alt+M                         | Measurements                                                   |
 | G / R / S                     | Move / rotate / scale gizmo                                    |
-| Escape                        | Deselect the tag or hitbox                                     |
+| Escape                        | Deselect the tag, hitbox or bone                               |
 | Shift+Escape                  | Show / hide the log                                            |
 
 ## Usage

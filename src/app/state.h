@@ -2,6 +2,7 @@
 
 #include "mt.h"
 #include "model.h"
+#include "model_history.h"
 #include "model_md3.h"
 #include "morph_model.h"
 #include "filesystem.h"
@@ -23,8 +24,17 @@ namespace mt {
 	enum class EditTarget
 	{
 		None,
-		Tag,   ///< ViewSettings::selectedTag
-		Hitbox ///< ViewSettings::selectedHitbox
+		Tag,	///< ViewSettings::selectedTag
+		Hitbox, ///< ViewSettings::selectedHitbox
+		Bone	///< ViewSettings::selectedBone, posed in the current frame
+	};
+
+	/*! Frames a bone pose change applies to */
+	enum class PoseFrames
+	{
+		Current,  ///< the shown frame
+		Sequence, ///< the played range (the sequence)
+		All		  ///< every frame
 	};
 
 	/*! What the edit gizmo does */
@@ -61,6 +71,9 @@ namespace mt {
 		bool drawGizmo = true;									///< orientation gizmo in the corner of the scene
 		int selectedHitbox = -1;								///< hitbox drawn highlighted (open in the hitbox panel)
 		int selectedTag = -1;									///< tag selected for the gizmo
+		int selectedBone = -1;									///< bone selected for posing
+		PoseFrames poseFrames = PoseFrames::Current;			///< frames a bone pose change applies to
+		int poseEase = 0;										///< frames before and after them that blend the change in and out
 		EditTarget editTarget = EditTarget::None;				///< what the gizmo moves
 		GizmoMode gizmoMode = GizmoMode::Move;					///< what the edit gizmo does
 		bool gizmoLocal = true;									///< the gizmo axes follow the edited object instead of the world
@@ -129,6 +142,34 @@ namespace mt {
 		std::string characterPath{};				   ///< the .char file
 		model::CharacterDef character{};			   ///< the parsed .char file
 		bool characterUndressed = false;			   ///< the undressed corpse model and skin are shown
+		model::History history{};					   ///< undo and redo of the main model's changes
+
+		/**
+		 * The main model was changed by the interaction going on (a click, drag or text edit), so it becomes an
+		 * undo step (ImGuiView starts and ends the interactions)
+		 * @param label what changed ("Undo <label>")
+		 */
+		void edited(const std::string &label)
+		{
+			history.changed(label);
+		}
+
+		/**
+		 * Select a bone of the main model for posing with the gizmo, pausing the playback on a whole frame
+		 * @param bone bone index, -1 deselects
+		 */
+		void selectBone(int bone)
+		{
+			view.selectedBone = bone;
+			view.editTarget = bone >= 0 ? EditTarget::Bone : EditTarget::None;
+			if (bone >= 0)
+			{
+				view.gizmoMode = view.gizmoMode == GizmoMode::Scale ? GizmoMode::Rotate : view.gizmoMode;
+				view.drawSkeleton = true;
+				playback.pause();
+				playback.seek(playback.frame());
+			}
+		}
 
 		/**
 		 * no copy for singletons
@@ -263,6 +304,7 @@ namespace mt {
 			view.lodLevel = 0;
 			view.selectedHitbox = -1;
 			view.selectedTag = -1;
+			view.selectedBone = -1;
 			view.editTarget = EditTarget::None;
 			frameCamera = true;
 			resetPlayback();
@@ -358,6 +400,7 @@ namespace mt {
 		 */
 		void closeModels()
 		{
+			history.clear();
 			model = nullptr;
 			modelPath.clear();
 			textures.clear();

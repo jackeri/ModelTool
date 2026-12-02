@@ -5,6 +5,8 @@
 #include "model_render.h"
 #include "state.h"
 #include "point_edit.h"
+#include "pose_edit.h"
+#include "skeletal_tools.h"
 #include "skeletal_model.h"
 #include "morph_model.h"
 #include "icons_font_awesome.h"
@@ -286,6 +288,7 @@ namespace mt {
 		ImGui::Image(textureId, ImVec2{viewSize.x, viewSize.y}, ImVec2{0, 1}, ImVec2{1, 0});
 		const bool imageHovered = ImGui::IsItemHovered();
 
+		lastOrigin = origin;
 		drawLabels(origin);
 		drawEditGizmo(origin);
 		if (singleton<State>().view.drawGizmo)
@@ -300,9 +303,53 @@ namespace mt {
 		ImGui::End();
 	}
 
+	void ScenePanel::pickBone(const ImVec2 &origin)
+	{
+		auto &state = singleton<State>();
+		auto &view = state.view;
+		if (!view.drawSkeleton || !dynamic_cast<model::skeletal::SkeletalModel *>(state.model.get()) || posed.bonePoints.empty())
+		{
+			return;
+		}
+		const glm::mat4 matrix = renderer->viewProjection() * modelMatrix;
+		const ImVec2 mouse = ImGui::GetMousePos();
+		const float reach = ImGui::GetFontSize() * 0.8f;
+		float nearest = reach * reach;
+		int picked = -1;
+		for (size_t i = 0; i < posed.bonePoints.size(); i++)
+		{
+			const glm::vec4 clip = matrix * glm::vec4(posed.bonePoints[i].point.location, 1.0f);
+			if (clip.w <= 0.0f)
+			{
+				continue;
+			}
+			const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+			const float dx = origin.x + (ndc.x * 0.5f + 0.5f) * viewSize.x - mouse.x;
+			const float dy = origin.y + (0.5f - ndc.y * 0.5f) * viewSize.y - mouse.y;
+			if (dx * dx + dy * dy < nearest)
+			{
+				nearest = dx * dx + dy * dy;
+				picked = int(i);
+			}
+		}
+		if (picked >= 0)
+		{
+			state.selectBone(picked);
+		}
+	}
+
 	void ScenePanel::handleInput()
 	{
 		auto &io = ImGui::GetIO();
+
+		// A click (not a drag) on a joint of the drawn skeleton selects the bone for posing
+		if (sceneHovered && !gizmoDrag && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !ImGuizmo::IsOver()
+			&& glm::length(glm::vec2(ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).x,
+									 ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).y))
+				   < 3.0f)
+		{
+			pickBone(lastOrigin);
+		}
 
 		// A drag that starts on the edit gizmo moves the tag or hitbox, not the camera
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
@@ -521,6 +568,18 @@ namespace mt {
 		auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(state.model.get());
 		auto *morph = dynamic_cast<model::morph::MorphModel *>(state.model.get());
 
+		// A bone pose drag ended: the frame bounds follow the new pose (still part of the same undo step)
+		if (posing && !ImGuizmo::IsUsing())
+		{
+			posing = false;
+			poseStart.clear();
+			if (skeletal && skeletal->bounds.size() == size_t(skeletal->numFrames()))
+			{
+				model::skeletal::calculateBounds(*skeletal, 1.0f, std::max(poseRange.first - poseRange.easeIn, 0),
+												 std::min(poseRange.last + poseRange.easeOut + 1, skeletal->numFrames()));
+			}
+		}
+
 		// Bones of the current pose (posed every frame by renderScene)
 		auto boneMatrix = [&](int bone) {
 			return bone >= 0 && bone < int(posed.bonePoints.size()) ? pointMatrix(posed.bonePoints[size_t(bone)].point) : glm::mat4{1.0f};
@@ -532,6 +591,8 @@ namespace mt {
 		model::Hitbox *hitbox = nullptr;
 		std::string label;
 		int morphFrame = 0;
+		int bone = -1;
+		Point bonePoint{};
 		if (view.editTarget == EditTarget::Hitbox && skeletal && view.selectedHitbox >= 0
 			&& view.selectedHitbox < int(skeletal->hitboxes.size()))
 		{
@@ -555,12 +616,37 @@ namespace mt {
 			point = &tag.frames[size_t(morphFrame)];
 			label = "Tag " + tag.name;
 		}
+		if (!point && view.editTarget == EditTarget::Bone && skeletal && view.selectedBone >= 0
+			&& view.selectedBone < int(skeletal->joints.size()) && view.selectedBone < int(posed.bonePoints.size()))
+		{
+			bone = view.selectedBone;
+			label = "Bone " + skeletal->joints[size_t(bone)].name;
+			const int frame = state.model->currentFrame;
+			if (frame < 0 || frame >= skeletal->numFrames())
+			{
+				drawEditToolbar(origin, label + " (bind pose: pick a frame to pose)", EditKind::Bone);
+				return;
+			}
+			if (state.playback.isPlaying())
+			{
+				drawEditToolbar(origin, label + " (pause to pose)", EditKind::Bone);
+				return;
+			}
+			// Posing works on whole frames, not on the blend between two
+			if (state.playback.blend() > 0.0f)
+			{
+				state.playback.seek(state.playback.frame());
+			}
+			bonePoint = posed.bonePoints[size_t(bone)].point;
+			point = &bonePoint;
+		}
 		if (!point)
 		{
 			return;
 		}
 
-		drawEditToolbar(origin, label, morph != nullptr, hitbox != nullptr);
+		drawEditToolbar(origin, label,
+						bone >= 0 ? EditKind::Bone : (morph ? EditKind::MorphTag : (hitbox ? EditKind::Hitbox : EditKind::Tag)));
 		const GizmoMode mode = view.gizmoMode == GizmoMode::Scale && !hitbox ? GizmoMode::Move : view.gizmoMode;
 
 		glm::mat4 world = parent * pointMatrix(*point);
@@ -594,6 +680,33 @@ namespace mt {
 				const glm::mat4 local = glm::inverse(parent) * world;
 				const glm::vec3 scale{glm::length(glm::vec3(local[0])), glm::length(glm::vec3(local[1])), glm::length(glm::vec3(local[2]))};
 				hitbox->scaleFrom(scaleStart, scale);
+				state.edited("Scale hitbox");
+				return;
+			}
+
+			if (bone >= 0)
+			{
+				// The whole drag is applied to the pose at its start, so eased frames get exactly their part of it
+				if (!posing)
+				{
+					posing = true;
+					poseStart = skeletal->joints;
+					poseStartPoint = bonePoint;
+				}
+				const Point now = model::localPoint(parent, world);
+				const int frame = state.model->currentFrame;
+				poseRange = poseFrames(frame);
+				skeletal->joints = poseStart;
+				if (mode == GizmoMode::Rotate)
+				{
+					model::skeletal::rotateBone(*skeletal, bone, glm::normalize(now.rotation * glm::inverse(poseStartPoint.rotation)),
+												frame, poseRange);
+				}
+				else
+				{
+					model::skeletal::moveBone(*skeletal, bone, now.location - poseStartPoint.location, frame, poseRange);
+				}
+				state.edited(mode == GizmoMode::Rotate ? "Rotate bone" : "Move bone");
 				return;
 			}
 
@@ -601,18 +714,39 @@ namespace mt {
 			if (morph && view.editTarget == EditTarget::Tag)
 			{
 				model::moveMorphTag(*morph, view.selectedTag, morphFrame, local, view.gizmoAllFrames);
+				state.edited("Move tag");
 			}
 			else
 			{
 				point->location = local.location;
 				point->rotation = local.rotation;
 			}
+			state.edited(hitbox ? "Move hitbox" : "Move tag");
 		}
 	}
 
-	void ScenePanel::drawEditToolbar(const ImVec2 &origin, const std::string &label, bool morphTag, bool canScale)
+	model::skeletal::FrameRange ScenePanel::poseFrames(int frame) const
+	{
+		const auto &state = singleton<State>();
+		model::skeletal::FrameRange range{frame, frame, state.view.poseEase, state.view.poseEase};
+		if (state.view.poseFrames == PoseFrames::Sequence)
+		{
+			range.first = std::min(state.playback.first(), frame);
+			range.last = std::max(state.playback.last(), frame);
+		}
+		else if (state.view.poseFrames == PoseFrames::All)
+		{
+			range.first = 0;
+			range.last = std::max(state.model->numFrames() - 1, 0);
+		}
+		return range;
+	}
+
+	void ScenePanel::drawEditToolbar(const ImVec2 &origin, const std::string &label, EditKind kind)
 	{
 		auto &view = singleton<State>().view;
+		const bool morphTag = kind == EditKind::MorphTag;
+		const bool canScale = kind == EditKind::Hitbox;
 		const ImVec2 padding = ImGui::GetStyle().WindowPadding;
 		ImGui::SetCursorScreenPos({origin.x + padding.x, origin.y + padding.y});
 
@@ -663,8 +797,23 @@ namespace mt {
 			view.editTarget = EditTarget::None;
 			view.selectedTag = -1;
 			view.selectedHitbox = -1;
+			view.selectedBone = -1;
 		}
 		ImGui::SetItemTooltip("Deselect and hide the gizmo (Escape)");
+
+		if (kind == EditKind::Bone)
+		{
+			int frames = int(view.poseFrames);
+			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+			ImGui::Combo("##frames", &frames, "This frame\0Played range\0All frames\0");
+			view.poseFrames = PoseFrames(frames);
+			ImGui::SetItemTooltip("Frames the change goes to: the shown frame, the played range (the sequence) or every frame.\n"
+								  "In other frames the bone turns the same in its own space, like an animation layer");
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+			ImGui::SliderInt("Ease", &view.poseEase, 0, 30);
+			ImGui::SetItemTooltip("Frames before and after that blend the change in and out (smoothly)");
+		}
 
 		if (morphTag)
 		{

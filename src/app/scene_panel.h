@@ -7,10 +7,20 @@
 #include "renderer.h"
 #include "framebuffer.h"
 #include "posed_model.h"
+#include "pose_edit.h"
 
 namespace mt {
 
 	/*! Scene panel which hold the actual 3d view */
+	/*! What the edit gizmo works on, for its toolbar */
+	enum class EditKind
+	{
+		Tag,	  ///< a skeletal model tag
+		MorphTag, ///< a morph model tag (the "all frames" option)
+		Hitbox,	  ///< a hitbox (it can be scaled)
+		Bone	  ///< a bone posed in the current frame (frame range options)
+	};
+
 	class ScenePanel {
 	  public:
 		ScenePanel();
@@ -95,7 +105,20 @@ namespace mt {
 		 * @param morphTag a morph model tag is edited (it has the "all frames" option)
 		 * @param canScale a hitbox is edited (it can be scaled)
 		 */
-		void drawEditToolbar(const ImVec2 &origin, const std::string &label, bool morphTag, bool canScale);
+		void drawEditToolbar(const ImVec2 &origin, const std::string &label, EditKind kind);
+
+		/**
+		 * Frames a bone pose change goes to, from the view settings
+		 * @param frame the shown frame
+		 * @return the range with its easing
+		 */
+		[[nodiscard]] model::skeletal::FrameRange poseFrames(int frame) const;
+
+		/**
+		 * Select the bone whose joint is under the mouse (the skeleton must be drawn)
+		 * @param origin screen position of the scene image
+		 */
+		void pickBone(const ImVec2 &origin);
 
 		glm::ivec2 size{};								   ///< Framebuffer size in pixels
 		glm::vec2 viewSize{};							   ///< Size of the scene image in the window (smaller than size on HiDPI screens)
@@ -113,6 +136,11 @@ namespace mt {
 		const Model *stableModel = nullptr;				   ///< model the sizes were taken from
 		int stableFrames = -1;							   ///< frame count of that model
 		glm::mat4 stableTransform{1.0f};				   ///< transform of that model
+		bool posing = false;							   ///< a bone pose drag is going on
+		std::vector<model::skeletal::Joint> poseStart{};   ///< the bones when the pose drag started
+		Point poseStartPoint{};							   ///< the posed bone when the pose drag started
+		model::skeletal::FrameRange poseRange{};		   ///< frames the pose drag changes
+		ImVec2 lastOrigin{};							   ///< screen position of the scene image
 		bool gizmoDrag = false;							   ///< the mouse button went down on the edit gizmo, the camera does not move
 		bool sceneHovered = false;						   ///< state flag for mouse hover scene panel
 	};

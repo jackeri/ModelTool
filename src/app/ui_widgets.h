@@ -28,4 +28,19 @@ namespace mt::ui {
 	 * @param point tag or bone name
 	 */
 	void attachButton(int parent, const std::string &point);
+
+	/**
+	 * Call after a widget that edits the main model: if the widget changed its value this frame, the interaction
+	 * becomes an undo step
+	 * @param label what changed ("Undo <label>")
+	 */
+	void undoable(const char *label);
+
+	/**
+	 * For widgets made of several items (editRotation, boneCombo) and buttons: the model changed when changed is true
+	 * @param changed the widget's result
+	 * @param label what changed
+	 * @return changed
+	 */
+	bool undoable(bool changed, const char *label);
 }

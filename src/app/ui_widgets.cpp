@@ -71,4 +71,20 @@ namespace mt::ui {
 		ImGui::PopID();
 	}
 
+	void undoable(const char *label)
+	{
+		if (ImGui::IsItemEdited())
+		{
+			singleton<State>().edited(label);
+		}
+	}
+
+	bool undoable(bool changed, const char *label)
+	{
+		if (changed)
+		{
+			singleton<State>().edited(label);
+		}
+		return changed;
+	}
 }
