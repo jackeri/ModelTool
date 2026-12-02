@@ -369,4 +369,52 @@ namespace mt::model {
 		}
 		return animations;
 	}
+	std::vector<CharacterAttachment> characterAttachments(const CharacterDef &def, const Skin &bodySkin, bool undressed,
+														  const std::function<void(const std::string &)> &note)
+	{
+		std::vector<CharacterAttachment> out;
+		int head = -1;
+		if (!def.hudHead.empty())
+		{
+			CharacterAttachment attachment;
+			attachment.name = "head";
+			attachment.model = def.hudHead;
+			attachment.tag = "tag_head";
+			attachment.skin = def.hudHeadSkin;
+			attachment.animations = def.hudHeadAnims;
+			out.push_back(attachment);
+			head = 0;
+		}
+
+		// Looted corpses have no accessories in the game
+		if (undressed)
+		{
+			return out;
+		}
+		for (const auto &accessory : characterAccessories(bodySkin))
+		{
+			if (accessory.onHead && head < 0)
+			{
+				continue;
+			}
+			// The game draws the rank badge only for ranked players, with the rank's shader instead of the model's
+			if (accessory.type == "md3_rank")
+			{
+				if (note)
+				{
+					note("Rank badge " + accessory.model + " is not drawn (only ranked players show it in the game)");
+				}
+				continue;
+			}
+			CharacterAttachment attachment;
+			attachment.name = accessory.type;
+			attachment.model = accessory.model;
+			attachment.parent = accessory.onHead ? head : -1;
+			attachment.tag = accessory.tag;
+			attachment.skin = accessory.skinPath(def.skin);
+			attachment.optionalSkin = true;
+			out.push_back(attachment);
+		}
+		return out;
+	}
 }

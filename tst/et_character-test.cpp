@@ -69,6 +69,42 @@ TEST(EtCharacterTest, Accessories)
 	EXPECT_EQ(accessories[3].skinPath("medic"), "models/hat_medic.skin");
 }
 
+TEST(EtCharacterTest, Attachments)
+{
+	model::CharacterDef def;
+	def.skin = "medic";
+	def.mesh = "body.mdm";
+	def.hudHead = "head.md3";
+	def.hudHeadSkin = "head.skin";
+	def.hudHeadAnims = "head.anim";
+	auto skin = model::parseSkin("md3_hat, \"hat.md3\"\nmd3_rank, \"rank.md3\"\nmd3_back, \"back.md3\"\n");
+
+	std::vector<std::string> notes;
+	auto parts = model::characterAttachments(def, skin, false, [&](const std::string &note) { notes.push_back(note); });
+	ASSERT_EQ(parts.size(), 3);
+	EXPECT_EQ(parts[0].name, "head");
+	EXPECT_EQ(parts[0].tag, "tag_head");
+	EXPECT_EQ(parts[0].skin, "head.skin");
+	EXPECT_FALSE(parts[0].optionalSkin);
+	EXPECT_EQ(parts[0].animations, "head.anim");
+	EXPECT_EQ(parts[1].name, "md3_back");
+	EXPECT_EQ(parts[1].parent, -1);
+	EXPECT_EQ(parts[1].tag, "tag_back");
+	EXPECT_EQ(parts[2].name, "md3_hat");
+	EXPECT_EQ(parts[2].parent, 0); // on the head
+	EXPECT_EQ(parts[2].skin, "hat_medic.skin");
+	EXPECT_TRUE(parts[2].optionalSkin);
+	ASSERT_EQ(notes.size(), 1); // the rank badge is left out
+	EXPECT_NE(notes[0].find("rank.md3"), std::string::npos);
+
+	// Undressed: the head only; without a head no head accessories
+	EXPECT_EQ(model::characterAttachments(def, skin, true).size(), 1);
+	def.hudHead.clear();
+	auto headless = model::characterAttachments(def, skin);
+	ASSERT_EQ(headless.size(), 1);
+	EXPECT_EQ(headless[0].name, "md3_back");
+}
+
 TEST(EtCharacterTest, AnimationGroup)
 {
 	io::FileSystem files;

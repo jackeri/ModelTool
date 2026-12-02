@@ -150,58 +150,47 @@ namespace mt {
 			skin = loadSkin(undressed ? def.corpseSkinPath() : def.skinPath());
 
 			int head = -1;
-			if (!def.hudHead.empty())
+			const auto note = [](const std::string &message) {
+				if (auto logger = log())
+				{
+					logger->info("{}", message);
+				}
+			};
+			for (const auto &part : model::characterAttachments(def, skin, undressed, note))
 			{
-				Attachment &attached = attachModel(def.hudHead, -1, "tag_head");
-				attached.name = "head";
-				if (!def.hudHeadSkin.empty())
-				{
-					attached.skin = loadSkin(def.hudHeadSkin);
-				}
-				if (!def.hudHeadAnims.empty())
-				{
-					try
-					{
-						attached.model->animations = model::parseHeadAnimations(text(def.hudHeadAnims));
-					}
-					catch (const std::exception &ex)
-					{
-						warn("Head animations " + def.hudHeadAnims + ": " + ex.what());
-					}
-				}
-				head = int(attachments.size()) - 1;
-			}
-
-			// Looted corpses have no accessories in the game
-			for (const auto &accessory : undressed ? std::vector<model::Accessory>() : model::characterAccessories(skin))
-			{
-				if (accessory.onHead && head < 0)
-				{
-					continue;
-				}
-				// The game draws the rank badge only for ranked players, with the rank's shader instead of the model's
-				if (accessory.type == "md3_rank")
-				{
-					if (auto logger = log())
-					{
-						logger->info("Rank badge {} is not drawn (only ranked players show it in the game)", accessory.model);
-					}
-					continue;
-				}
+				// The head is first and has to load, an accessory that does not is left out with a warning
+				const bool isHead = part.name == "head" && part.parent < 0 && head < 0;
 				try
 				{
-					Attachment &attached = attachModel(accessory.model, accessory.onHead ? head : -1, accessory.tag);
-					attached.name = accessory.type;
-					// The accessory skin is optional
-					const std::string skinFile = accessory.skinPath(def.skin);
-					if (filesystem.findFile(skinFile))
+					Attachment &attached = attachModel(part.model, part.parent, part.tag);
+					attached.name = part.name;
+					if (!part.skin.empty() && (!part.optionalSkin || filesystem.findFile(part.skin)))
 					{
-						attached.skin = loadSkin(skinFile);
+						attached.skin = loadSkin(part.skin);
+					}
+					if (!part.animations.empty())
+					{
+						try
+						{
+							attached.model->animations = model::parseHeadAnimations(text(part.animations));
+						}
+						catch (const std::exception &ex)
+						{
+							warn("Head animations " + part.animations + ": " + ex.what());
+						}
+					}
+					if (isHead)
+					{
+						head = int(attachments.size()) - 1;
 					}
 				}
 				catch (const std::exception &ex)
 				{
-					warn("Accessory " + accessory.model + ": " + ex.what());
+					if (isHead)
+					{
+						throw;
+					}
+					warn("Accessory " + part.model + ": " + ex.what());
 				}
 			}
 

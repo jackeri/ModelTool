@@ -66,6 +66,30 @@ namespace mt::model {
 	 */
 	std::vector<Accessory> characterAccessories(const Skin &skin);
 
+	/*! A model drawn on a character's body: the head or an accessory */
+	struct CharacterAttachment {
+		std::string name{};		   ///< "head" or the accessory type (md3_hat, md3_back, ...)
+		std::string model{};	   ///< model file
+		int parent = -1;		   ///< -1 for the body, else the index of an earlier attachment (the head)
+		std::string tag{};		   ///< tag of the parent the model follows
+		std::string skin{};		   ///< skin file, empty for none
+		bool optionalSkin = false; ///< the skin is used only if the file exists (accessory skins)
+		std::string animations{};  ///< head animation file (parseHeadAnimations), empty for none
+	};
+
+	/**
+	 * The models the game draws on a character's body, in order: the hud head on tag_head, then the accessories of
+	 * the body skin (characterAccessories; the head ones on the head). The rank badge is left out (the game draws it
+	 * only for ranked players, with the rank's shader), and looted corpses have no accessories.
+	 * @param def character
+	 * @param bodySkin skin of the body (the corpse skin when undressed)
+	 * @param undressed the looted corpse
+	 * @param note gets a message for every left out accessory, may be empty
+	 * @return the attachments, parents before children
+	 */
+	std::vector<CharacterAttachment> characterAttachments(const CharacterDef &def, const Skin &bodySkin, bool undressed = false,
+														  const std::function<void(const std::string &)> &note = {});
+
 	/*! animfile entry of an animation group: an MDX file and the sequences in it */
 	struct AnimationFile {
 		std::string mdx{};
