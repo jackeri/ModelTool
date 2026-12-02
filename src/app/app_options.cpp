@@ -1,6 +1,25 @@
 #include "app_options.h"
+#include "biped_pose.h"
 
 namespace mt {
+
+	namespace {
+		int parseInt(const std::string &text, const std::string &option)
+		{
+			try
+			{
+				size_t used = 0;
+				const int value = std::stoi(text, &used);
+				if (used == text.size())
+				{
+					return value;
+				}
+			}
+			catch (const std::exception &)
+			{}
+			throw mt_ex("Invalid number for " + option + ": " + text);
+		}
+	}
 
 	AppOptions AppOptions::parse(int argc, char *argv[])
 	{
@@ -51,7 +70,7 @@ namespace mt {
 			}
 			else if (arg == "--frame")
 			{
-				options.frame = std::stoi(value());
+				options.frame = parseInt(value(), arg);
 			}
 			else if (arg == "--screenshot")
 			{
@@ -63,7 +82,13 @@ namespace mt {
 			}
 			else if (arg == "--frames")
 			{
-				options.frames = std::stoi(value());
+				const std::string frames = value();
+				if (frames.find(':') != std::string::npos)
+				{
+					throw mt_ex("--frames is the number of window frames to run; for a frame range of an export use "
+								"mt convert --frames first:last");
+				}
+				options.frames = parseInt(frames, arg);
 			}
 			else if (arg == "--ui")
 			{
@@ -77,8 +102,8 @@ namespace mt {
 				{
 					throw mt_ex("Invalid size, expected WxH: " + size);
 				}
-				options.width = std::stoi(size.substr(0, x));
-				options.height = std::stoi(size.substr(x + 1));
+				options.width = parseInt(size.substr(0, x), arg);
+				options.height = parseInt(size.substr(x + 1), arg);
 			}
 			else if (arg == "--sky")
 			{
@@ -87,6 +112,23 @@ namespace mt {
 			else if (arg == "--gradient")
 			{
 				options.gradient = value();
+			}
+			else if (arg == "--camera")
+			{
+				options.camera = value();
+			}
+			else if (arg == "--ortho")
+			{
+				options.orthographic = true;
+			}
+			else if (arg == "--pose")
+			{
+				const std::string pose = value();
+				if (!model::skeletal::parseBipedPose(pose, options.poseArmAngle))
+				{
+					throw mt_ex("Invalid pose, expected t, a or a:degrees: " + pose);
+				}
+				options.pose = true;
 			}
 			else if (arg == "--view")
 			{
@@ -112,7 +154,9 @@ namespace mt {
 			   "                 [--view "
 			   "wireframe,notextures,alpha,noshaders,twosided,flat,measure,metric,imperial,nogrid,bounds,nohitboxes,tags,skeleton,normals,"
 			   "dynamiclod]\n"
-			   "                 [--sky name | --gradient r,g,b]\n"
-			   "                 [--export out.ext]... [--screenshot out.png [--ui]] [--size WxH] [--frames n]";
+			   "                 [--sky name | --gradient r,g,b] [--camera front|back|left|right|top|bottom|yaw,pitch] [--ortho]\n"
+			   "                 [--pose t|a[:degrees]] [--export out.ext]... [--screenshot out.png [--ui]] [--size WxH]\n"
+			   "                 [--frames n]\n"
+			   "--export and --screenshot run without a window and exit. --frames n closes the window after n frames.";
 	}
 }

@@ -3,6 +3,8 @@
 #include "hitbox.h"
 #include "imgui_view.h"
 #include "state.h"
+#include "biped_pose.h"
+#include "skeletal_model.h"
 #include "app_settings.h"
 #include "settings.h"
 #include <map>
@@ -61,10 +63,10 @@ bool mt::GLWindow::init()
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
 	// Screenshots are rendered off screen and do not use the settings
-	glfwWindowHint(GLFW_VISIBLE, options.screenshot.empty() ? GLFW_TRUE : GLFW_FALSE);
+	glfwWindowHint(GLFW_VISIBLE, options.headless() ? GLFW_FALSE : GLFW_TRUE);
 
 	auto &state = singleton<State>();
-	state.persistSettings = options.screenshot.empty() && !settingsFolder().empty();
+	state.persistSettings = !options.headless() && !settingsFolder().empty();
 	if (state.persistSettings)
 	{
 		settingsPath = settingsFolder() + "/settings.cfg";
@@ -293,6 +295,29 @@ void mt::GLWindow::applyOptions()
 		catch (const std::exception &ex)
 		{
 			logger->error("Failed to load {}: {}", options.model, ex.what());
+			optionsFailed = true;
+		}
+	}
+
+	if (options.pose && state.model)
+	{
+		try
+		{
+			auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(state.model.get());
+			if (!skeletal)
+			{
+				throw mt_ex("--pose needs a skeletal model");
+			}
+			// From --frame, else frame 0 (or the bind pose of a model without frames)
+			const int source = options.frame >= 0 ? options.frame : skeletal->numFrames() > 0 ? 0 : FRAME_BIND_POSE;
+			model::skeletal::applyBipedPose(*skeletal, source, options.poseArmAngle);
+			state.resetPlayback();
+			state.model->currentFrame = 0;
+		}
+		catch (const std::exception &ex)
+		{
+			logger->error("Pose failed: {}", ex.what());
+			optionsFailed = true;
 		}
 	}
 
@@ -301,6 +326,7 @@ void mt::GLWindow::applyOptions()
 		if (!state.model)
 		{
 			logger->error("Nothing to export to {}", path);
+			optionsFailed = true;
 			continue;
 		}
 
@@ -327,6 +353,24 @@ void mt::GLWindow::applyOptions()
 		catch (const std::exception &ex)
 		{
 			logger->error("Export to {} failed: {}", path, ex.what());
+			optionsFailed = true;
+		}
+	}
+
+	auto &camera = scenePanel->getCamera();
+	if (options.orthographic)
+	{
+		camera.orthographic = true;
+	}
+	if (!options.camera.empty())
+	{
+		if (camera.viewFrom(options.camera))
+		{
+			state.frameCamera = !!state.model;
+		}
+		else
+		{
+			logger->warn("Unknown camera view, expected front, back, left, right, top, bottom or yaw,pitch: {}", options.camera);
 		}
 	}
 

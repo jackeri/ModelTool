@@ -24,6 +24,18 @@ namespace mt {
 		std::string gradient{};				///< --gradient: gradient background, the bottom color as r,g,b (0..1)
 		std::vector<std::string> exports{}; ///< --export: write the loaded model to these files (format by extension)
 		int frames = 0;						///< --frames: close the window after this many frames (for automated runs), 0 runs until closed
+		std::string camera{};				///< --camera front|back|left|right|top|bottom|yaw,pitch: view direction
+		bool orthographic = false;			///< --ortho: orthographic projection
+		bool pose = false;					///< --pose was given
+		float poseArmAngle = 0.0f;			///< --pose t|a[:degrees]: degrees the arms point below horizontal
+
+		/**
+		 * @return true without a window: a screenshot or exports only
+		 */
+		[[nodiscard]] bool headless() const
+		{
+			return !screenshot.empty() || !exports.empty();
+		}
 
 		/**
 		 * Parse the command line

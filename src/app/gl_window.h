@@ -45,6 +45,14 @@ namespace mt {
 		 */
 		bool screenshot();
 
+		/**
+		 * @return true if loading, posing or exporting from the command line failed
+		 */
+		[[nodiscard]] bool failed() const
+		{
+			return optionsFailed;
+		}
+
 	  private:
 		/**
 		 * Load the base paths, the model and its animations from the command line
@@ -58,6 +66,7 @@ namespace mt {
 
 		std::string title;								 ///< Window title
 		AppOptions options;								 ///< command line options
+		bool optionsFailed = false;						 ///< loading, posing or exporting from the command line failed
 		std::string settingsPath{};						 ///< settings file, empty when the settings are not used
 		GLFWwindow *window{};							 ///< GLFW window instance
 		Ref<ImGuiView> view;							 ///< UI instance

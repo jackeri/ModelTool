@@ -68,11 +68,16 @@ Every binary loader checks the file against its size, so broken files give an er
 - Ground grid that reaches the edges of the view and fades out, with the X / Y / Z axes
 - Overlays: bounding box, hitboxes, tags (with names), skeleton, vertex normals
 - Orientation gizmo in the corner (+X forward, +Y left, +Z up); clicking an axis looks from that side
-- Orbit, pan and zoom camera, frame the model (F)
+- Orbit, pan and zoom camera, frame the model (F); perspective or orthographic (View > Orthographic: framing fits
+  the model as seen from the view direction, for reference views)
 - Animation playback: play / pause, speed, frame range, interpolation between frames, looping, animation sequences
 - Levels of detail: the MD3 levels and dynamic level of detail with the collapse maps
 - Sharp text and 3D view on HiDPI / Retina screens
-- Screenshots from the command line (with or without the user interface)
+- Screenshots from the command line (with or without the user interface), from a named side (`--camera front`,
+  `left`, `back`, `right`, `top`, `bottom`) or any `yaw,pitch`, orthographic with `--ortho`
+- T- and A-pose of Biped skeletons (the ET player armature) for exports and screenshots (`--pose t|a[:degrees]`):
+  spine and legs straight, arms out to the sides (A: 40 degrees below horizontal); a bone's direction is the vector to
+  its child, the head and the feet keep their orientation
 
 ### Editing
 
@@ -160,16 +165,30 @@ Mouse in the 3D view: left drag orbits, right or middle drag pans, the wheel zoo
 ```
 ModelTool [--base folder]... [--model path] [--animation path]... [--hitboxes file] [--frame n]
           [--skin name] [--attach tag=file]... [--sequence name]...
-          [--sky name | --gradient r,g,b]
+          [--sky name | --gradient r,g,b] [--camera front|back|left|right|top|bottom|yaw,pitch] [--ortho]
           [--view wireframe,notextures,alpha,noshaders,twosided,flat,measure,metric,imperial,nogrid,bounds,nohitboxes,tags,skeleton,normals,dynamiclod]
-          [--export out.ext]... [--screenshot out.png [--ui]] [--size WxH] [--frames n]
+          [--pose t|a[:degrees]] [--export out.ext]... [--screenshot out.png [--ui]] [--size WxH] [--frames n]
 ```
+
+`--export` and `--screenshot` run without a window and exit (exit code 1 if loading, posing or exporting failed).
+`--camera` yaw is degrees around Z from the front (+X, models face it), 90 is the model's left side; pitch is degrees
+above the ground. `--pose` poses from `--frame n` (else frame 0). `--frames n` closes the window after n frames (for
+automated runs); it is not a frame range, use `mt convert --frames first:last` for that.
 
 For example a screenshot of an animated model, without opening a window:
 
 ```
 ModelTool --base etmain --model models/players/temperate/body.mdm --animation animations/human/base/body.mdx \
           --frame 100 --view skeleton,tags --screenshot body.png
+```
+
+Orthographic reference views of an ET character in an A-pose:
+
+```
+for side in front left back right; do
+  ModelTool --base etmain --model characters/temperate/axis/soldier.char --pose a --camera $side --ortho \
+            --size 1024x1024 --screenshot soldier_$side.png
+done
 ```
 
 ### Command line tool `mt`
@@ -182,17 +201,23 @@ mt [--base folder]... <command> [options]
                                  (animation.cfg: the player model's parts, skins and sequences;
                                  .char: the ET character's files, accessories and sequences)
   convert <model> <output>...    write the model, the format comes from the output extension
+                                 (.char: the ET character with its animation group and skins; glTF
+                                 gets the head and accessories too, other formats the body)
   list [folder]                  list the model files in the base folders and pk3 files
 
   --animation file, --hitboxes file, --frames first:last, --scale s, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
-  --skin file, --weld d, --weld-meshes,
+  --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
   --optimize, --lod, --save-hitboxes file, --case-sensitive, --help, --version
 ```
 
 ```
 mt --base etmain info models/mapobjects/tree/tree.md3
 mt convert bob.md5mesh bob.md3 bob.mdm --animation bob.md5anim --frames 0:10 --scale 2
+mt --base etmain convert characters/temperate/axis/soldier.char soldier.glb --pose a --frames 300:300
 ```
+
+`--frames first:last` includes both frames (`0:40` writes 41). `--pose` replaces the frames with one posed frame,
+from the first `--frames` frame (else frame 0).
 
 Exit codes: 0 ok, 1 failed, 2 invalid command line.
 

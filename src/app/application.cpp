@@ -35,7 +35,12 @@ namespace mt {
 	{
 		if (!options.screenshot.empty())
 		{
-			return window->screenshot() ? EXIT_SUCCESS : EXIT_FAILURE;
+			return window->screenshot() && !window->failed() ? EXIT_SUCCESS : EXIT_FAILURE;
+		}
+		if (!options.exports.empty())
+		{
+			// The exports were written while the options were applied, no window
+			return window->failed() ? EXIT_FAILURE : EXIT_SUCCESS;
 		}
 
 		loop();
