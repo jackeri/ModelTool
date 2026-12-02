@@ -17,6 +17,7 @@
 #include "posed_model.h"
 #include "skeletal_model.h"
 #include "skeletal_tools.h"
+#include "biped_pose.h"
 
 #include <filesystem>
 #include <iomanip>
@@ -52,6 +53,8 @@ namespace mt::cli {
 			bool optimize = false;					 ///< --optimize
 			bool caseSensitive = false;				 ///< --case-sensitive
 			bool lod = false;						 ///< --lod
+			bool pose = false;						 ///< --pose was given
+			float poseArmAngle = 0.0f;				 ///< --pose t|a[:degrees]: degrees the arms point below horizontal
 			bool help = false;						 ///< --help
 			bool version = false;					 ///< --version
 		};
@@ -205,6 +208,15 @@ namespace mt::cli {
 				{
 					options.lod = true;
 				}
+				else if (arg == "--pose")
+				{
+					const std::string pose = value();
+					if (!model::skeletal::parseBipedPose(pose, options.poseArmAngle))
+					{
+						throw UsageError("Invalid pose, expected t, a or a:degrees: " + pose);
+					}
+					options.pose = true;
+				}
 				else if (arg.size() > 1 && arg[0] == '-')
 				{
 					throw UsageError("Unknown option: " + arg);
@@ -301,6 +313,93 @@ namespace mt::cli {
 			}
 
 			return loaded;
+		}
+
+		/*! A model of the converted file: the model itself, or a part of an ET character (body, head, accessory) */
+		struct Part {
+			std::unique_ptr<Model> model{};
+			std::string name{}; ///< node name in glTF files
+			std::string path{}; ///< file of the model
+			int parent = -1;	///< -1 for the main model, else the index of an earlier attachment
+			std::string tag{};	///< tag of the parent the model follows
+		};
+
+		/**
+		 * Load an ET character (.char) like the game draws it: the body with its animation group and skin, the head and
+		 * the accessories. The skins are baked into the materials. Part 0 is the body.
+		 */
+		std::vector<Part> loadCharacter(Files &files, const Options &options, std::ostream &out, std::ostream &err)
+		{
+			const std::string path = options.arguments[0];
+			auto text = [&](const std::string &file) { return model::fileText(files.load(file)); };
+			const auto def = model::parseCharacter(text(path));
+
+			std::vector<Part> parts(1);
+			parts[0].model.reset(model::io::loadModel(files.load(def.mesh)));
+			parts[0].name = std::filesystem::path(path).stem().string();
+			parts[0].path = def.mesh;
+			auto *body = dynamic_cast<model::skeletal::SkeletalModel *>(parts[0].model.get());
+			if (!body)
+			{
+				throw mt_ex("The character mesh is not a skeletal model: " + def.mesh);
+			}
+			if (!def.animationGroup.empty())
+			{
+				model::loadAnimationGroup(*body, model::parseAnimationGroup(text(def.animationGroup), text),
+										  [&](const std::string &file) { return files.load(file); });
+			}
+			for (const auto &animation : options.animations)
+			{
+				model::io::loadAnimation(body, files.load(animation));
+			}
+			if (!options.hitboxes.empty())
+			{
+				body->hitboxes.clear();
+				model::Hitbox::loadHitboxes(files.load(options.hitboxes), body->hitboxes);
+			}
+
+			const auto skin = model::loadSkin(files.load(def.skinPath()));
+			model::bakeSkin(*body, skin);
+
+			auto note = [&](const std::string &message) { out << message << "\n"; };
+			int head = -1;
+			for (const auto &attachment : model::characterAttachments(def, skin, false, note))
+			{
+				const bool isHead = attachment.name == "head" && attachment.parent < 0;
+				try
+				{
+					Part part;
+					part.model.reset(model::io::loadModel(files.load(attachment.model)));
+					part.name = attachment.name;
+					part.path = attachment.model;
+					part.parent = attachment.parent < 0 ? -1 : head;
+					part.tag = attachment.tag;
+					if (!attachment.skin.empty() && (!attachment.optionalSkin || files.system.findFile(attachment.skin)))
+					{
+						model::bakeSkin(*part.model, model::loadSkin(files.load(attachment.skin)));
+					}
+					if (!attachment.animations.empty())
+					{
+						part.model->animations = model::parseHeadAnimations(text(attachment.animations));
+					}
+					parts.push_back(std::move(part));
+					if (isHead)
+					{
+						head = int(parts.size()) - 2; // attachment index: parts without the body
+					}
+				}
+				catch (const std::exception &ex)
+				{
+					if (isHead)
+					{
+						throw;
+					}
+					err << "Warning: accessory " << attachment.model << ": " << ex.what() << "\n";
+				}
+			}
+			out << "Character " << path << ": " << def.mesh << ", " << body->numFrames() << " frames, " << parts.size() - 1
+				<< " attached models\n";
+			return parts;
 		}
 
 		std::string join(const std::vector<std::string> &list)
@@ -558,8 +657,19 @@ namespace mt::cli {
 			}
 
 			Files files(options.basePaths, options.caseSensitive);
-			auto loaded = loadModel(files, options, err);
-			Model &model = *loaded;
+			std::vector<Part> parts;
+			if (!options.arguments.empty() && model::io::normalizeExtension(options.arguments[0]) == ".char")
+			{
+				parts = loadCharacter(files, options, out, err);
+			}
+			else
+			{
+				parts.resize(1);
+				parts[0].model = loadModel(files, options, err);
+				parts[0].name = std::filesystem::path(options.arguments[0]).stem().string();
+				parts[0].path = options.arguments[0];
+			}
+			Model &model = *parts[0].model;
 
 			if (options.hasFrames)
 			{
@@ -569,6 +679,20 @@ namespace mt::cli {
 				}
 				model.firstExportFrame = options.firstFrame;
 				model.lastExportFrame = options.lastFrame;
+			}
+
+			if (options.pose)
+			{
+				auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(&model);
+				if (!skeletal)
+				{
+					throw mt_ex("--pose needs a skeletal model");
+				}
+				// From the first frame of --frames, the bind pose or frame 0
+				const int source = options.hasFrames ? options.firstFrame : skeletal->numFrames() == 0 ? FRAME_BIND_POSE : 0;
+				model::skeletal::applyBipedPose(*skeletal, source, options.poseArmAngle);
+				out << (options.poseArmAngle == 0.0f ? "T-pose" : "A-pose") << " from "
+					<< (source == FRAME_BIND_POSE ? std::string("the bind pose") : "frame " + std::to_string(source)) << "\n";
 			}
 
 			model.scale *= options.scale;
@@ -647,6 +771,7 @@ namespace mt::cli {
 				throw mt_ex("The levels of detail can not be calculated for this model");
 			}
 
+			bool bodyOnlyNoted = false;
 			for (size_t i = 1; i < options.arguments.size(); i++)
 			{
 				const std::string &output = options.arguments[i];
@@ -659,18 +784,34 @@ namespace mt::cli {
 					// In meters, with the textures (through the shaders) of the base folders embedded
 					model::ShaderLibrary shaders;
 					shaders.load(files.system);
-					model::GltfPart part;
-					part.model = &model;
-					part.name = std::filesystem::path(options.arguments[0]).stem().string();
-					part.path = options.arguments[0];
+					std::vector<model::GltfPart> gltfParts;
+					for (const auto &loaded : parts)
+					{
+						model::GltfPart part;
+						part.model = loaded.model.get();
+						part.name = loaded.name;
+						part.path = loaded.path;
+						if (gltfParts.size() > 0)
+						{
+							part.parent = loaded.parent + 1; // the main model is part 0
+							part.attachPoint = loaded.tag;
+						}
+						gltfParts.push_back(part);
+					}
 					model::GltfOptions gltf;
 					gltf.files = &files.system;
 					gltf.shaders = &shaders;
 					gltf.warn = [&](const std::string &message) { err << "Warning: " << message << "\n"; };
-					model::writeGLTF({part}, output, gltf);
+					model::writeGLTF(gltfParts, output, gltf);
 				}
 				else if (std::find(modelWriters.begin(), modelWriters.end(), ext) != modelWriters.end())
 				{
+					if (parts.size() > 1 && !bodyOnlyNoted)
+					{
+						bodyOnlyNoted = true;
+						out << "Note: " << output
+							<< " and the other non-glTF files get the body only, glTF (.glb, .gltf) has the head and accessories too\n";
+					}
 					model::io::writeModel(model, output);
 				}
 				else if (std::find(animationWriters.begin(), animationWriters.end(), ext) != animationWriters.end())
@@ -744,7 +885,9 @@ namespace mt::cli {
 			   "                                 animation.cfg shows a player model (parts, skins, sequences),\n"
 			   "                                 an ET .char file the character (mesh, skin, head, accessories,\n"
 			   "                                 animation group)\n"
-			   "  convert <model> <output>...    write the model, the format comes from the output extension\n"
+			   "  convert <model> <output>...    write the model, the format comes from the output extension;\n"
+			   "                                 an ET .char file writes the character with its animation group\n"
+			   "                                 and skins (glTF: with the head and accessories)\n"
 			   "  list [folder]                  list the model files in the base folders and pk3 files\n"
 			   "\n"
 			   "Options:\n"
@@ -752,7 +895,9 @@ namespace mt::cli {
 			   "                        files not found there are read from the disk\n"
 			   "  --animation file      load an animation into the model (md5anim, mdx, aninc, ...), repeatable\n"
 			   "  --hitboxes file       load hitboxes into the model (.hitboxes or .htx)\n"
-			   "  --frames first:last   convert: frames to write\n"
+			   "  --frames first:last   convert: frames to write (both included)\n"
+			   "  --pose t|a[:degrees]  convert: replace the frames with a T- or A-pose (arms 40 degrees down, or the\n"
+			   "                        given degrees) of a Biped skeleton, from the first --frames frame or frame 0\n"
 			   "  --scale s             convert: scale the model\n"
 			   "  --remove-mesh name    convert: remove a mesh (repeatable)\n"
 			   "  --merge-meshes        convert: merge the meshes that use the same material\n"

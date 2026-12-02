@@ -6,6 +6,8 @@
 #include "skeletal_model.h"
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <sstream>
 
 using namespace mt;
@@ -167,6 +169,40 @@ TEST(CliTest, Convert)
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--frames", "0:5"}).code, cli::EXIT_FAILED);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--optimize"}).code, cli::EXIT_FAILED);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "--save-hitboxes", "tmp/cli/tube.hitboxes"}).code, cli::EXIT_FAILED);
+
+	std::filesystem::remove_all("tmp");
+}
+
+TEST(CliTest, ConvertCharacter)
+{
+	std::filesystem::create_directories("tmp/cli");
+
+	// The body with its animation group, the head and the accessories (glTF), in an A-pose
+	auto result = run({"--base", "data", "convert", "characters/mannequin/soldier.char", "tmp/cli/soldier.glb", "tmp/cli/soldier.mdm",
+					   "tmp/cli/soldier.mdx", "--pose", "a", "--frames", "5:5"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_TRUE(contains(result.out, "136 frames, 4 attached models"));
+	EXPECT_TRUE(contains(result.out, "A-pose from frame 5"));
+	EXPECT_TRUE(contains(result.out, "get the body only"));
+
+	io::FileSystem disk;
+	std::unique_ptr<Model> glb(model::io::loadModel(disk.loadFile(std::filesystem::absolute("tmp/cli/soldier.glb").string())));
+	ASSERT_TRUE(glb);
+	EXPECT_TRUE(contains(run({"info", "tmp/cli/soldier.mdm", "--animation", "tmp/cli/soldier.mdx"}).out, "Frames: 1\n"));
+
+	// The frame range of a character
+	auto frames = run({"--base", "data", "convert", "characters/mannequin/soldier.char", "tmp/cli/soldier.md5anim", "--frames", "0:40"});
+	ASSERT_EQ(frames.code, cli::EXIT_OK) << frames.err;
+	std::ifstream anim("tmp/cli/soldier.md5anim");
+	std::string text((std::istreambuf_iterator<char>(anim)), std::istreambuf_iterator<char>());
+	anim.close();
+	EXPECT_TRUE(contains(text, "numFrames 41"));
+
+	// Errors
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--pose", "x"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--pose", "t"}).code, cli::EXIT_FAILED);
+	EXPECT_EQ(run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli/bob.md5mesh", "--pose", "t"}).code,
+			  cli::EXIT_FAILED);
 
 	std::filesystem::remove_all("tmp");
 }
