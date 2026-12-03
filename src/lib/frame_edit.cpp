@@ -25,6 +25,20 @@ namespace mt::model::skeletal {
 					remapped.push_back(joint.frames[size_t(source)]);
 				}
 				joint.frames = std::move(remapped);
+
+				// A new frame is a key if the frame it comes from was one
+				if (!joint.keys.empty())
+				{
+					std::vector<int> keys;
+					for (size_t frame = 0; frame < sources.size(); frame++)
+					{
+						if (std::binary_search(joint.keys.begin(), joint.keys.end(), sources[frame]))
+						{
+							keys.push_back(int(frame));
+						}
+					}
+					joint.keys = std::move(keys);
+				}
 			}
 			if (model.bounds.size() == frames)
 			{
@@ -469,5 +483,20 @@ namespace mt::model::skeletal {
 			}
 			blendFrame(model, frame, mirrored, weight, order);
 		}
+	}
+
+	std::vector<int> bonesParentsFirst(const SkeletalModel &model)
+	{
+		return parentsFirst(model);
+	}
+
+	Pose localPose(const SkeletalModel &model, const Pose &pose)
+	{
+		return toLocal(model, pose);
+	}
+
+	Pose modelPose(const SkeletalModel &model, const Pose &local, const std::vector<int> &order)
+	{
+		return toModel(model, local, order);
 	}
 }

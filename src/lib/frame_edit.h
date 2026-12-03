@@ -70,4 +70,20 @@ namespace mt::model::skeletal {
 	 * @param range frames to mirror
 	 */
 	void mirrorPose(SkeletalModel &model, const FrameRange &range);
+
+	/**
+	 * @return bone indices with every parent before its children
+	 */
+	std::vector<int> bonesParentsFirst(const SkeletalModel &model);
+
+	/**
+	 * @return a model space pose with every bone in its parent's space (root bones stay in model space)
+	 */
+	Pose localPose(const SkeletalModel &model, const Pose &pose);
+
+	/**
+	 * @param order bonesParentsFirst
+	 * @return a pose from localPose back in model space
+	 */
+	Pose modelPose(const SkeletalModel &model, const Pose &local, const std::vector<int> &order);
 }

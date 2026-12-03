@@ -20,6 +20,7 @@ namespace mt::model::skeletal {
 		float torsoWeight{};	   ///< how much the torso rotation (around the model's torso parent) affects this bone
 		float parentDist{};		   ///< distance to the parent bone (MDS/MDX)
 		std::vector<Point> frames; ///< The frame's pre calculated joints
+		std::vector<int> keys{};   ///< key frames of the bone, sorted (editing only: the frames between are interpolated)
 
 		Joint() : Point() {}
 
