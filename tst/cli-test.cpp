@@ -306,5 +306,12 @@ TEST(CliTest, ConvertAxes)
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--rotate", "z"}).code, cli::EXIT_USAGE);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--rotate", "w:90"}).code, cli::EXIT_USAGE);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--forward", "x", "--up", "-x"}).code, cli::EXIT_FAILED);
+	// Right given with forward: the same turn as forward and up; a mirrored right is refused
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/r.md3", "--forward", "-y", "--right", "-x"}).code, cli::EXIT_OK);
+	auto right = load("tmp/cli_axes/r.md3");
+	EXPECT_NEAR(glm::distance(dynamic_cast<model::morph::MorphModel &>(*right).meshes[0].frames[0][0].pos, b[0].pos), 0.0f, 0.02f);
+	result = run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--forward", "-y", "--up", "z", "--right", "x"});
+	EXPECT_EQ(result.code, cli::EXIT_FAILED);
+	EXPECT_TRUE(contains(result.err, "--mirror"));
 	std::filesystem::remove_all("tmp/cli_axes");
 }

@@ -239,4 +239,18 @@ TEST(ModelAxesTest, RotationsAndAxes)
 	EXPECT_TRUE(near(yUp * glm::vec3(0, 0, 1), {1, 0, 0}));
 	EXPECT_TRUE(near(yUp * glm::vec3(0, 1, 0), {0, 0, 1}));
 	EXPECT_THROW(axesRotation({1, 0, 0}, {1, 0, 0}), mt_exception);
+
+	// Any two of forward, up and right
+	auto same = [](const glm::quat &a, const glm::quat &b) { return std::abs(glm::dot(a, b)) > 1 - 1e-5f; };
+	const glm::vec3 f{0, -1, 0}, u{0, 0, 1}, r{-1, 0, 0}; // Blender: faces -Y, Z up, right is -X
+	EXPECT_TRUE(same(modelAxesRotation(&f, &u, nullptr), blender));
+	EXPECT_TRUE(same(modelAxesRotation(&f, nullptr, &r), blender));
+	EXPECT_TRUE(same(modelAxesRotation(nullptr, &u, &r), blender));
+	EXPECT_TRUE(same(modelAxesRotation(nullptr, nullptr, &r), blender));
+	EXPECT_TRUE(same(modelAxesRotation(&f, &u, &r), blender));
+	const glm::vec3 left{1, 0, 0};
+	EXPECT_THROW(modelAxesRotation(&f, &u, &left), mt_exception); // mirrored
+	const glm::vec3 y{0, 1, 0};
+	EXPECT_TRUE(near(modelAxesRotation(nullptr, &y, nullptr) * y, {0, 0, 1}));
+	EXPECT_TRUE(same(modelAxesRotation(nullptr, nullptr, nullptr), glm::quat(1, 0, 0, 0)));
 }

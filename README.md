@@ -234,7 +234,7 @@ mt [--base folder]... <command> [options]
                                  gets the head and accessories too, other formats the body)
   list [folder]                  list the model files in the base folders and pk3 files
 
-  --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --rotate x:d,y:d,z:d, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
+  --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --right axis, --rotate x:d,y:d,z:d, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
   --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --case-sensitive, --help, --version
 ```
@@ -248,7 +248,10 @@ mt convert character.glb character.mdm character.mdx --forward -y
 
 ET models face +X with +Z up (+Y is their left). `--forward` and `--up` name the axes the model faces and stands
 along as it loads, and turn it to the game's; a character made in Blender faces -Y, so a glTF or FBX from Blender
-needs `--forward -y` (both formats are already Z up after loading; a Y up model gets `--up y`). `--rotate` adds turns
+needs `--forward -y` (both formats are already Z up after loading; a Y up model gets `--up y`). `--right` names the
+model's right side: any two of `--forward`, `--up` and `--right` give the third (right = forward x up); with all three
+they must agree, because a turn can not swap left and right. A model built mirrored needs `--mirror`, which works in
+the game's axes after the turn (`--mirror y` swaps left and right). `--rotate` adds turns
 around the X, Y and Z axes in degrees, in the given order (`--rotate x:90,z:180`), after `--forward` / `--up`. The
 turn is baked into the vertices, bones, frames, tags and hitboxes before `--pose` and the other edits.
 

@@ -405,6 +405,53 @@ namespace mt::model {
 		return rotation;
 	}
 
+	glm::quat modelAxesRotation(const glm::vec3 *forward, const glm::vec3 *up, const glm::vec3 *right)
+	{
+		auto unit = [](const glm::vec3 &v) {
+			if (glm::length(v) < 1e-6f)
+			{
+				throw mt_ex("An axis direction can not be zero");
+			}
+			return glm::normalize(v);
+		};
+		if (forward && up && right)
+		{
+			if (glm::distance(glm::cross(unit(*forward), unit(*up)), unit(*right)) > 1e-3f)
+			{
+				throw mt_ex("The forward, up and right axes do not agree: right must be forward x up (a model built "
+							"mirrored needs a mirror, like --mirror y)");
+			}
+			return axesRotation(*forward, *up);
+		}
+		if (forward && right)
+		{
+			return axesRotation(*forward, glm::cross(unit(*right), unit(*forward)));
+		}
+		if (up && right)
+		{
+			return axesRotation(glm::cross(unit(*up), unit(*right)), *up);
+		}
+		if (forward || right)
+		{
+			const glm::vec3 z = up ? unit(*up) : glm::vec3(0, 0, 1);
+			return forward ? axesRotation(*forward, z) : axesRotation(glm::cross(z, unit(*right)), z);
+		}
+		if (up)
+		{
+			// Only up: the shortest turn to +Z
+			const glm::vec3 u = unit(*up);
+			if (u.z < -0.5f)
+			{
+				return glm::angleAxis(glm::pi<float>(), glm::vec3(1, 0, 0));
+			}
+			if (u.z < 0.5f)
+			{
+				return glm::angleAxis(glm::half_pi<float>(), glm::normalize(glm::cross(u, glm::vec3(0, 0, 1))));
+			}
+		}
+		return {1, 0, 0, 0};
+	}
+
 	glm::quat axesRotation(const glm::vec3 &forward, const glm::vec3 &up)
 	{
 		if (glm::length(forward) < 1e-6f || glm::length(up) < 1e-6f

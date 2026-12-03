@@ -54,6 +54,7 @@ namespace mt::cli {
 			bool rotate = false;					  ///< --rotate was given
 			std::string forward{};					  ///< --forward
 			std::string up{};						  ///< --up
+			std::string right{};					  ///< --right
 			std::string normals{};					  ///< --normals smooth|seams|flat
 			float weld = -1.0f;						  ///< --weld distance, negative for no welding
 			bool weldMeshes = false;				  ///< --weld-meshes: weld across meshes too
@@ -185,7 +186,7 @@ namespace mt::cli {
 						throw UsageError("The scale must be larger than 0");
 					}
 				}
-				else if (arg == "--rotate" || arg == "--forward" || arg == "--up")
+				else if (arg == "--rotate" || arg == "--forward" || arg == "--up" || arg == "--right")
 				{
 					const std::string text = value();
 					try
@@ -198,7 +199,7 @@ namespace mt::cli {
 						else
 						{
 							(void)model::parseAxis(text);
-							(arg == "--forward" ? options.forward : options.up) = text;
+							(arg == "--forward" ? options.forward : arg == "--up" ? options.up : options.right) = text;
 						}
 					}
 					catch (const mt_exception &ex)
@@ -755,25 +756,13 @@ namespace mt::cli {
 			}
 
 			// The axes first, so a pose sees the model upright
-			if (options.rotate || !options.forward.empty() || !options.up.empty())
+			if (options.rotate || !options.forward.empty() || !options.up.empty() || !options.right.empty())
 			{
-				glm::quat rotation{1, 0, 0, 0};
-				if (!options.forward.empty() || !options.up.empty())
-				{
-					const glm::vec3 up = options.up.empty() ? glm::vec3(0, 0, 1) : model::parseAxis(options.up);
-					if (!options.forward.empty())
-					{
-						rotation = model::axesRotation(model::parseAxis(options.forward), up);
-					}
-					else if (up.z < -0.5f)
-					{
-						rotation = glm::angleAxis(glm::pi<float>(), glm::vec3(1, 0, 0));
-					}
-					else if (up.z < 0.5f)
-					{
-						rotation = glm::angleAxis(glm::half_pi<float>(), glm::normalize(glm::cross(up, glm::vec3(0, 0, 1))));
-					}
-				}
+				const glm::vec3 forward = options.forward.empty() ? glm::vec3(0) : model::parseAxis(options.forward);
+				const glm::vec3 up = options.up.empty() ? glm::vec3(0) : model::parseAxis(options.up);
+				const glm::vec3 right = options.right.empty() ? glm::vec3(0) : model::parseAxis(options.right);
+				glm::quat rotation = model::modelAxesRotation(options.forward.empty() ? nullptr : &forward,
+															  options.up.empty() ? nullptr : &up, options.right.empty() ? nullptr : &right);
 				rotation = glm::normalize(options.rotation * rotation);
 				model.transform.rotation = glm::normalize(rotation * model.transform.rotation);
 				model.transform.location = rotation * model.transform.location;
@@ -1048,6 +1037,9 @@ namespace mt::cli {
 			   "                        it is turned to face +X, the game's forward. Models from Blender face -y:\n"
 			   "                        --forward -y (glTF and FBX are already Z up when they load)\n"
 			   "  --up axis             convert: the model's up direction as it loads (default z); it is turned to +Z\n"
+			   "  --right axis          convert: the model's right as it loads; it is turned to -Y. Any two of\n"
+			   "                        --forward, --up and --right give the third; all three must agree (a model\n"
+			   "                        built mirrored needs --mirror, which works in the game's axes after the turn)\n"
 			   "  --rotate x:d,y:d,z:d  convert: turn the model around the X, Y and Z axes by degrees, in the given\n"
 			   "                        order (repeatable, after --forward / --up), like --rotate z:90\n"
 			   "  --remove-mesh name    convert: remove a mesh (repeatable)\n"

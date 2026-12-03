@@ -83,4 +83,16 @@ namespace mt::model {
 	 * @throws mt::mt_exception if forward and up are not at right angles
 	 */
 	glm::quat axesRotation(const glm::vec3 &forward, const glm::vec3 &up);
+
+	/**
+	 * The rotation to the game's axes from any of the model's forward, up and right directions (as loaded): two of them
+	 * give the third (right = forward x up). Forward alone or right alone keeps Z up; up alone turns the shortest way to
+	 * +Z. All three must agree: a turn can not swap left and right (that is a mirror)
+	 * @param forward direction the model faces, or nullptr
+	 * @param up the model's up, or nullptr
+	 * @param right the model's right, or nullptr
+	 * @return the rotation (none when no direction is given)
+	 * @throws mt::mt_exception for directions that are not at right angles or do not agree
+	 */
+	glm::quat modelAxesRotation(const glm::vec3 *forward, const glm::vec3 *up, const glm::vec3 *right);
 }
