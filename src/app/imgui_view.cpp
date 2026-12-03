@@ -1050,12 +1050,24 @@ namespace mt {
 			bool frames;   ///< needs frames (or a bind pose for the skeletal formats that write it as a frame)
 		};
 
+		/*! Write an MDX / MDS and log the bones that format can not move as they do */
+		void writeWarningSlides(const Model &model, const std::string &path, void (*write)(const Model &, const std::string &))
+		{
+			write(model, path);
+			for (const auto &slide : model::slidingBones(model))
+			{
+				spdlog::get(MT_LOGGER)->warn("{}: {}", path, model::slideWarning(slide));
+			}
+		}
+
 		const std::vector<ExportFormat> &exportFormats()
 		{
 			static const std::vector<ExportFormat> formats = {
 				{"MDM (ET mesh)", ".mdm", model::writeMDM, true, false},
-				{"MDX (ET animation)", ".mdx", model::writeMDX, true, false},
-				{"MDS (RtCW model)", ".mds", model::writeMDS, true, false},
+				{"MDX (ET animation)", ".mdx", [](const Model &m, const std::string &p) { writeWarningSlides(m, p, model::writeMDX); },
+				 true, false},
+				{"MDS (RtCW model)", ".mds", [](const Model &m, const std::string &p) { writeWarningSlides(m, p, model::writeMDS); }, true,
+				 false},
 				{"MD5 mesh", ".md5mesh", model::writeMD5Mesh, true, false},
 				{"MD5 animation", ".md5anim", model::writeMD5Anim, true, true},
 				{"glTF binary (.glb, with the attached models and textures)", ".glb",

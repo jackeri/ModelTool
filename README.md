@@ -236,7 +236,7 @@ mt [--base folder]... <command> [options]
 
   --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --right axis, --rotate x:d,y:d,z:d, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
-  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --case-sensitive, --help, --version
+  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --case-sensitive, --help, --version
 ```
 
 ```
@@ -251,7 +251,13 @@ along as it loads, and turn it to the game's; a character made in Blender faces 
 needs `--forward -y` (both formats are already Z up after loading; a Y up model gets `--up y`). `--right` names the
 model's right side: any two of `--forward`, `--up` and `--right` give the third (right = forward x up); with all three
 they must agree, because a turn can not swap left and right. A model built mirrored needs `--mirror`, which works in
-the game's axes after the turn (`--mirror y` swaps left and right). `--rotate` adds turns
+the game's axes after the turn (`--mirror y` swaps left and right).
+
+MDX and MDS store each bone's distance to its parent once (measured in the first frame); a frame has only the
+direction. A bone that slides towards or away from its parent (a bolt, a magazine) would swing around the parent
+instead, so writing MDX / MDS warns for every bone whose distance changes more than `--slide-tolerance` (default 0.01
+units), with the frames and the largest difference; `--strict` makes it an error and writes nothing. The app's MDX /
+MDS export logs the same warnings. `--rotate` adds turns
 around the X, Y and Z axes in degrees, in the given order (`--rotate x:90,z:180`), after `--forward` / `--up`. The
 turn is baked into the vertices, bones, frames, tags and hitboxes before `--pose` and the other edits.
 

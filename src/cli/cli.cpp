@@ -12,6 +12,7 @@
 #include "mesh_optimize.h"
 #include "texture_export.h"
 #include "model_export.h"
+#include "model_mdx.h"
 #include "model_gltf_write.h"
 #include "shader_script.h"
 #include "player.h"
@@ -64,6 +65,8 @@ namespace mt::cli {
 			bool optimizeMeshes = false;			  ///< --optimize-meshes
 			model::TextureExportOptions textures{};	  ///< --textures folder, --texture-format, --all-shaders
 			bool caseSensitive = false;				  ///< --case-sensitive
+			float slideTolerance = 0.01f;			  ///< --slide-tolerance
+			bool strict = false;					  ///< --strict: warnings about lost data are errors
 			bool lod = false;						  ///< --lod
 			bool pose = false;						  ///< --pose was given
 			float poseArmAngle = 0.0f;				  ///< --pose t|a[:degrees]: degrees the arms point below horizontal
@@ -232,6 +235,18 @@ namespace mt::cli {
 				else if (arg == "--case-sensitive")
 				{
 					options.caseSensitive = true;
+				}
+				else if (arg == "--strict")
+				{
+					options.strict = true;
+				}
+				else if (arg == "--slide-tolerance")
+				{
+					options.slideTolerance = parseFloat(value(), arg);
+					if (!(options.slideTolerance >= 0))
+					{
+						throw UsageError("The slide tolerance can not be negative");
+					}
 				}
 				else if (arg == "--optimize")
 				{
@@ -905,6 +920,25 @@ namespace mt::cli {
 				}
 			}
 
+			// MDX and MDS keep a bone's distance to its parent once: check before writing anything
+			for (size_t i = 1; i < options.arguments.size(); i++)
+			{
+				const std::string ext = model::io::normalizeExtension(options.arguments[i]);
+				if (ext == ".mdx" || ext == ".mds")
+				{
+					const auto slides = model::slidingBones(model, options.slideTolerance);
+					for (const auto &slide : slides)
+					{
+						err << (options.strict ? "Error: " : "Warning: ") << model::slideWarning(slide) << "\n";
+					}
+					if (options.strict && !slides.empty())
+					{
+						throw mt_ex(std::to_string(slides.size()) + " bones would not move as they do (--strict)");
+					}
+					break;
+				}
+			}
+
 			bool bodyOnlyNoted = false;
 			for (size_t i = 1; i < options.arguments.size(); i++)
 			{
@@ -1045,6 +1079,9 @@ namespace mt::cli {
 			   "  --remove-mesh name    convert: remove a mesh (repeatable)\n"
 			   "  --merge-meshes        convert: merge the meshes that use the same material\n"
 			   "  --mirror x|y|z        convert: mirror the model (bones and tags too) on an axis\n"
+			   "  --slide-tolerance d   convert: MDX / MDS store a bone's distance to its parent once; a bone whose\n"
+			   "                        distance changes more than d units (default 0.01) is reported\n"
+			   "  --strict              convert: data the output can not hold (like those bones) is an error\n"
 			   "  --skin file           convert: write the skin's shaders into the materials of the meshes it names\n"
 			   "  --weld d              convert: move vertices closer than d to one place (closes cracks and gaps)\n"
 			   "  --weld-meshes         convert: weld vertices of different meshes too (distance 0.15 without --weld)\n"

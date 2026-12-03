@@ -517,3 +517,83 @@ TEST(SkeletalFormatsTest, legacyHitboxes)
 	ASSERT_TRUE(hitboxes[1].modifiers.empty());
 	ASSERT_EQ(hitboxes[1].parentJoint, 0);
 }
+
+namespace {
+	Ref<mt::io::MTFile> bytesFile(const std::string &name, const std::vector<byte> &data)
+	{
+		auto file = make_ref<mt::io::MTFile>();
+		file->data = make_ref<std::vector<byte>>(data);
+		file->len = data.size();
+		file->data->push_back(0);
+		file->name = name;
+		file->ext = model::io::normalizeExtension(name);
+		return file;
+	}
+
+	/*! Two bones, the child 5 units from the root: it slides out to 9 units, or turns around the root at 5 */
+	SkeletalModel slidingRig(bool slide)
+	{
+		SkeletalModel model;
+		model.name = "slide";
+		Joint root;
+		root.name = "root";
+		root.parentId = -1;
+		Joint child;
+		child.name = "bolt";
+		child.parentId = 0;
+		child.location = {5, 0, 0};
+		for (int frame = 0; frame < 5; frame++)
+		{
+			root.frames.push_back(root);
+			Point point;
+			const float turn = glm::radians(20.0f * float(frame));
+			point.location = slide ? glm::vec3(5.0f + float(frame), 0, 0) : glm::vec3(5 * std::cos(turn), 5 * std::sin(turn), 0);
+			point.rotation = slide ? glm::quat(1, 0, 0, 0) : glm::angleAxis(turn, glm::vec3(0, 0, 1));
+			child.frames.push_back(point);
+		}
+		model.joints = {root, child};
+		Mesh mesh;
+		mesh.name = "bolt";
+		mesh.materialName = "bolt";
+		for (int i = 0; i < 3; i++)
+		{
+			SkeletalVertex vertex;
+			vertex.pos = glm::vec3(5, float(i), float(i == 2));
+			vertex.startWeight = i;
+			vertex.weightCount = 1;
+			mesh.vertices.push_back(vertex);
+			mesh.weights.push_back({1, 1.0f, glm::vec3(0, float(i), float(i == 2))});
+		}
+		mesh.tris.emplace_back(0, 1, 2);
+		model.meshes.push_back(mesh);
+		model.animations.push_back({"slide", 0, 5, 20});
+		return model;
+	}
+}
+
+TEST(SkeletalFormatsTest, mdxSlidingBones)
+{
+	const SkeletalModel sliding = slidingRig(true);
+	const auto slides = slidingBones(sliding);
+	ASSERT_EQ(slides.size(), 1);
+	EXPECT_EQ(slides[0].bone, "bolt");
+	EXPECT_EQ(slides[0].parent, "root");
+	EXPECT_EQ(slides[0].firstFrame, 1);
+	EXPECT_EQ(slides[0].lastFrame, 4);
+	EXPECT_NEAR(slides[0].largest, 4.0f, 1e-4f);
+	const std::string warning = slideWarning(slides[0]);
+	EXPECT_NE(warning.find("\"bolt\" changes its distance to \"root\" by up to 4.00 units (frames 1-4)"), std::string::npos) << warning;
+
+	// A larger tolerance lets it pass, so does a bone that only turns around its parent
+	EXPECT_TRUE(slidingBones(sliding, 5.0f).empty());
+	EXPECT_EQ(slidingBones(sliding, 2.5f)[0].firstFrame, 3);
+	EXPECT_TRUE(slidingBones(slidingRig(false)).empty());
+
+	// The written MDX really loses it: the bone comes back at its first distance
+	auto mdm = encodeMDM(sliding);
+	auto mdx = encodeMDX(sliding);
+	std::unique_ptr<Model> loaded(model::io::loadModel(bytesFile("slide.mdm", mdm)));
+	model::io::loadAnimation(loaded.get(), bytesFile("slide.mdx", mdx));
+	const auto &bolt = dynamic_cast<SkeletalModel &>(*loaded).joints[1];
+	EXPECT_NEAR(glm::length(bolt.frames[4].location - dynamic_cast<SkeletalModel &>(*loaded).joints[0].frames[4].location), 5.0f, 0.01f);
+}

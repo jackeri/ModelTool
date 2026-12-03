@@ -315,3 +315,27 @@ TEST(CliTest, ConvertAxes)
 	EXPECT_TRUE(contains(result.err, "--mirror"));
 	std::filesystem::remove_all("tmp/cli_axes");
 }
+
+TEST(CliTest, ConvertSlidingBones)
+{
+	// A bone that moves away from its parent (MD5 keeps it, MDX can not)
+	std::filesystem::create_directories("tmp/cli_slide");
+	auto result = run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/bob.mdm", "tmp/cli_slide/bob.mdx",
+					   "--animation", "data/models/md5/bob_lamp_update_export.md5anim"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	// Whatever bob does, a tolerance of 1000 units hides it; the strict run fails only when something slides
+	const bool slides = contains(result.err, "changes its distance to");
+	EXPECT_EQ(slides, contains(result.err, "Warning: bone"));
+	result = run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/bob2.mdx", "--animation",
+				  "data/models/md5/bob_lamp_update_export.md5anim", "--slide-tolerance", "1000", "--strict"});
+	EXPECT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_FALSE(contains(result.err, "changes its distance"));
+	result = run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/bob3.mdx", "--animation",
+				  "data/models/md5/bob_lamp_update_export.md5anim", "--slide-tolerance", "0", "--strict"});
+	EXPECT_EQ(result.code, cli::EXIT_FAILED);
+	EXPECT_TRUE(contains(result.err, "Error: bone"));
+	EXPECT_FALSE(std::filesystem::exists("tmp/cli_slide/bob3.mdx"));
+	EXPECT_EQ(run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/x.mdx", "--slide-tolerance", "-1"}).code,
+			  cli::EXIT_USAGE);
+	std::filesystem::remove_all("tmp/cli_slide");
+}
