@@ -83,4 +83,33 @@ namespace mt::model::import {
 	 * Default sampling rate for animations that do not define one
 	 */
 	const int DEFAULT_FPS = 24;
+
+	/**
+	 * Rate imported animations are sampled at: 0 (the default) samples glTF at DEFAULT_FPS and FBX at the file's rate
+	 */
+	int sampleRate();
+
+	/**
+	 * Set the rate imported animations are sampled at, 0 for the default
+	 * @throws mt::mt_exception for a negative rate
+	 */
+	void setSampleRate(int fps);
+
+	/*! Sets a sample rate and puts the previous one back when it goes */
+	class SampleRateScope {
+	  public:
+		explicit SampleRateScope(int fps) : previous(sampleRate())
+		{
+			setSampleRate(fps);
+		}
+		~SampleRateScope()
+		{
+			setSampleRate(previous);
+		}
+		SampleRateScope(const SampleRateScope &) = delete;
+		SampleRateScope &operator=(const SampleRateScope &) = delete;
+
+	  private:
+		int previous;
+	};
 }

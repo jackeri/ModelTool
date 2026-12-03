@@ -124,3 +124,20 @@ TEST(KeyframesTest, AnimateAModelWithoutFrames)
 	insertFrames(*model, 0, 2, 0);
 	EXPECT_EQ(model->joints[0].keys, (std::vector<int>{0, 1, 2, 22}));
 }
+
+TEST(KeyframesTest, AppendBindPose)
+{
+	auto model = load("data/models/md5/bob_lamp_update_export.md5mesh", "data/models/md5/bob_lamp_update_export.md5anim");
+	ASSERT_TRUE(model->hasBindPose);
+	const int frames = model->numFrames();
+	EXPECT_EQ(appendBindPose(*model), frames);
+	EXPECT_EQ(model->numFrames(), frames + 1);
+	EXPECT_EQ(model->bounds.size(), size_t(frames + 1));
+	EXPECT_EQ(model->joints[3].frames.back().location, model->joints[3].location);
+	EXPECT_EQ(model->animations.back().name, "bindpose");
+	EXPECT_EQ(model->animations.back().startFrame, frames);
+	EXPECT_EQ(model->animations.back().numFrames, 1);
+
+	model->hasBindPose = false;
+	EXPECT_THROW(appendBindPose(*model), mt_exception);
+}

@@ -386,3 +386,48 @@ TEST(CliTest, ConvertTorsoSettings)
 	EXPECT_TRUE(contains(result.err, "has a torso weight itself"));
 	std::filesystem::remove_all("tmp/cli_torso");
 }
+
+TEST(CliTest, ConvertSampleRateAndBindFrame)
+{
+	std::filesystem::create_directories("tmp/cli_fps");
+	auto result = run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_fps/bob.glb", "--animation",
+					   "data/models/md5/bob_lamp_update_export.md5anim"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+
+	// glTF: every frame from start to end, both included; half the rate gives half the steps
+	auto frames = [](const std::string &info) {
+		const size_t at = info.find("Frames: ");
+		return at == std::string::npos ? -1 : std::stoi(info.substr(at + 8));
+	};
+	const int at24 = frames(run({"info", "tmp/cli_fps/bob.glb"}).out);
+	result = run({"info", "tmp/cli_fps/bob.glb", "--fps", "12"});
+	const int at12 = frames(result.out);
+	ASSERT_GT(at24, 10);
+	EXPECT_EQ(at24 - 1, 2 * (at12 - 1));
+	EXPECT_TRUE(contains(result.out, "12 fps"));
+	// The rate is only for that run
+	EXPECT_EQ(frames(run({"info", "tmp/cli_fps/bob.glb"}).out), at24);
+	EXPECT_EQ(run({"info", "tmp/cli_fps/bob.glb", "--fps", "0"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"info", "tmp/cli_fps/bob.glb", "--fps", "x"}).code, cli::EXIT_USAGE);
+
+	// The bind pose after the --frames range, with its own sequence
+	result = run({"convert", "tmp/cli_fps/bob.glb", "tmp/cli_fps/b.mdm", "tmp/cli_fps/b.mdx", "tmp/cli_fps/b.aninc", "--frames", "10:19",
+				  "--bind-frame"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_TRUE(contains(result.out, "Added the bind pose as frame 10"));
+	std::string aninc;
+	{
+		std::ifstream file("tmp/cli_fps/b.aninc");
+		aninc.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+	}
+	EXPECT_TRUE(contains(aninc, "bindpose\t10\t1\t0")) << aninc;
+	result = run({"info", "tmp/cli_fps/b.mdm", "--animation", "tmp/cli_fps/b.mdx"});
+	EXPECT_EQ(frames(result.out), 11);
+
+	// An MDX has no bind pose
+	EXPECT_EQ(run({"convert", "data/models/mdm/mannequin.mdm", "tmp/cli_fps/x.mdx", "--animation", "data/models/mdm/mannequin.mdx",
+				   "--bind-frame"})
+				  .code,
+			  cli::EXIT_FAILED);
+	std::filesystem::remove_all("tmp/cli_fps");
+}

@@ -72,6 +72,15 @@ namespace mt::model::skeletal {
 	void mirrorPose(SkeletalModel &model, const FrameRange &range);
 
 	/**
+	 * Add the bind pose as a frame after the last one, with a one frame sequence over it (not looping)
+	 * @param model model with a bind pose
+	 * @param name sequence name
+	 * @return the new frame
+	 * @throws mt::mt_exception without bones or without a bind pose
+	 */
+	int appendBindPose(SkeletalModel &model, const std::string &name = "bindpose");
+
+	/**
 	 * @return bone indices with every parent before its children
 	 */
 	std::vector<int> bonesParentsFirst(const SkeletalModel &model);

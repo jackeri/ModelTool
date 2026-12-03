@@ -236,7 +236,7 @@ mt [--base folder]... <command> [options]
 
   --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --right axis, --rotate x:d,y:d,z:d, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
-  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --torso-weight bone=w, --torso-parent bone, --case-sensitive, --help, --version
+  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --torso-weight bone=w, --torso-parent bone, --fps n, --bind-frame, --case-sensitive, --help, --version
 ```
 
 ```
@@ -266,7 +266,14 @@ glTF: a joint node's extras `"torsoWeight": 0.5` and `"torsoParent": true` (in B
 exported with Include > Custom Properties; ModelTool's glTF export writes them too). On the command line,
 `--torso-weight "mp40_*=0.5"` (a name or a pattern with `*` and `?`, repeatable, later ones win) and
 `--torso-parent bone` set them last. Weights must be 0..1 and the torso parent can not have a weight itself.
-`mt info` lists each bone's distance to its parent (what MDX stores), torso weight and the torso parent. `--rotate` adds turns
+`mt info` lists each bone's distance to its parent (what MDX stores), torso weight and the torso parent.
+
+Animation frames from glTF and FBX: the animations are sampled at 24 frames per second (glTF) or the file's rate
+(FBX); `--fps n` sets the rate. Each glTF animation (a Blender action) becomes one sequence with every frame from its
+first key to its last, both included: duration * fps + 1 frames. No rest frame is added: a sequence one frame longer
+than expected starts a frame earlier in Blender (a key on frame 0, or the export's frame range). The sequences follow
+the glTF order and `<name>.aninc` in the same convert call writes them with the frame numbers of the written MDX.
+`--bind-frame` adds the bind pose after the last frame (after `--frames`), with a one frame sequence `bindpose`. `--rotate` adds turns
 around the X, Y and Z axes in degrees, in the given order (`--rotate x:90,z:180`), after `--forward` / `--up`. The
 turn is baked into the vertices, bones, frames, tags and hitboxes before `--pose` and the other edits.
 

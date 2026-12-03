@@ -349,4 +349,22 @@ namespace mt::model::import {
 		model->materialSettings = std::move(scene.materialSettings);
 		return model.release();
 	}
+
+	namespace {
+		int sampleRateSetting = 0;
+	}
+
+	int sampleRate()
+	{
+		return sampleRateSetting;
+	}
+
+	void setSampleRate(int fps)
+	{
+		if (fps < 0)
+		{
+			throw mt_ex("The sample rate can not be negative");
+		}
+		sampleRateSetting = fps;
+	}
 }

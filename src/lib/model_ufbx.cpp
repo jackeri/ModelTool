@@ -188,7 +188,9 @@ namespace mt::model {
 
 			void sampleAnimations()
 			{
-				const double fps = scene->settings.frames_per_second > 0 ? scene->settings.frames_per_second : import::DEFAULT_FPS;
+				const double fps = import::sampleRate() > 0				   ? double(import::sampleRate())
+								   : scene->settings.frames_per_second > 0 ? scene->settings.frames_per_second
+																		   : import::DEFAULT_FPS;
 
 				for (size_t s = 0; s < scene->anim_stacks.count; s++)
 				{

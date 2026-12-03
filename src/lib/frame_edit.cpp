@@ -1,4 +1,5 @@
 #include "frame_edit.h"
+#include "skeletal_tools.h"
 
 namespace mt::model::skeletal {
 
@@ -498,5 +499,35 @@ namespace mt::model::skeletal {
 	Pose modelPose(const SkeletalModel &model, const Pose &local, const std::vector<int> &order)
 	{
 		return toModel(model, local, order);
+	}
+
+	int appendBindPose(SkeletalModel &model, const std::string &name)
+	{
+		if (model.joints.empty())
+		{
+			throw mt_ex("The model has no bones");
+		}
+		if (!model.hasBindPose)
+		{
+			throw mt_ex("The model has no bind pose (MDX and MDS have none: their mesh is placed by the frames)");
+		}
+		const int frame = model.numFrames();
+		for (auto &joint : model.joints)
+		{
+			joint.frames.push_back(static_cast<const Point &>(joint));
+		}
+		Animation animation;
+		animation.name = name;
+		animation.startFrame = frame;
+		animation.numFrames = 1;
+		animation.fps = model.animations.empty() ? 20 : model.animations.back().fps;
+		animation.loop = false;
+		model.animations.push_back(animation);
+		if (model.lastExportFrame >= 0)
+		{
+			model.lastExportFrame = frame;
+		}
+		calculateBounds(model, 1.0f, frame, frame + 1);
+		return frame;
 	}
 }

@@ -762,12 +762,14 @@ namespace mt::model {
 					import::Animation sequence;
 					sequence.name = name;
 					sequence.startFrame = target.numFrames;
-					sequence.numFrames = int(std::lround(duration * import::DEFAULT_FPS)) + 1;
-					sequence.fps = import::DEFAULT_FPS;
+					// Every frame from the start to the end of the longest channel, both included
+					const int fps = import::sampleRate() > 0 ? import::sampleRate() : import::DEFAULT_FPS;
+					sequence.numFrames = int(std::lround(duration * fps)) + 1;
+					sequence.fps = fps;
 
 					for (int frame = 0; frame < sequence.numFrames; frame++)
 					{
-						const float time = float(frame) / float(import::DEFAULT_FPS);
+						const float time = float(frame) / float(fps);
 						std::vector<TRS> local = rest;
 
 						for (const auto &channel : channels)
