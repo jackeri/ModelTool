@@ -234,7 +234,7 @@ mt [--base folder]... <command> [options]
                                  gets the head and accessories too, other formats the body)
   list [folder]                  list the model files in the base folders and pk3 files
 
-  --animation file, --hitboxes file, --frames first:last, --scale s, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
+  --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --rotate x:d,y:d,z:d, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
   --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --case-sensitive, --help, --version
 ```
@@ -243,7 +243,14 @@ mt [--base folder]... <command> [options]
 mt --base etmain info models/mapobjects/tree/tree.md3
 mt convert bob.md5mesh bob.md3 bob.mdm --animation bob.md5anim --frames 0:10 --scale 2
 mt --base etmain convert characters/temperate/axis/soldier.char soldier.glb --pose a --frames 300:300
+mt convert character.glb character.mdm character.mdx --forward -y
 ```
+
+ET models face +X with +Z up (+Y is their left). `--forward` and `--up` name the axes the model faces and stands
+along as it loads, and turn it to the game's; a character made in Blender faces -Y, so a glTF or FBX from Blender
+needs `--forward -y` (both formats are already Z up after loading; a Y up model gets `--up y`). `--rotate` adds turns
+around the X, Y and Z axes in degrees, in the given order (`--rotate x:90,z:180`), after `--forward` / `--up`. The
+turn is baked into the vertices, bones, frames, tags and hitboxes before `--pose` and the other edits.
 
 `--simplify 0.5` keeps half of the triangles of every mesh unless the shape changes more than 1 % of the mesh size
 first (`--simplify 0.3:0.02` allows 2 %); `--optimize-meshes` reorders the triangles and vertices for the GPU (the

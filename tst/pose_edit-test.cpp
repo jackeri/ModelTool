@@ -1,6 +1,7 @@
 #include "gtest/gtest.h"
 #include "pose_edit.h"
 #include "model_history.h"
+#include "model_export.h"
 #include "filesystem.h"
 #include "morph_model.h"
 
@@ -213,4 +214,29 @@ TEST(ModelHistoryTest, UndoRedo)
 	history.clear();
 	EXPECT_FALSE(history.canUndo());
 	EXPECT_FALSE(history.canRedo());
+}
+
+TEST(ModelAxesTest, RotationsAndAxes)
+{
+	auto near = [](const glm::vec3 &a, const glm::vec3 &b) { return glm::distance(a, b) < 1e-5f; };
+	// z:90 turns X to Y; turns apply in order
+	EXPECT_TRUE(near(parseRotation("z:90") * glm::vec3(1, 0, 0), {0, 1, 0}));
+	EXPECT_TRUE(near(parseRotation("x:90,z:90") * glm::vec3(0, 1, 0), {0, 0, 1}));
+	EXPECT_TRUE(near(parseRotation("Z:-90") * glm::vec3(0, 1, 0), {1, 0, 0}));
+	EXPECT_THROW(parseRotation(""), mt_exception);
+	EXPECT_THROW(parseRotation("z90"), mt_exception);
+	EXPECT_THROW(parseRotation("z:abc"), mt_exception);
+	EXPECT_THROW(parseAxis("w"), mt_exception);
+	EXPECT_TRUE(near(parseAxis("-Y"), {0, -1, 0}));
+
+	// Facing -Y with Z up (Blender): -Y becomes +X, Z stays
+	const glm::quat blender = axesRotation({0, -1, 0}, {0, 0, 1});
+	EXPECT_TRUE(near(blender * glm::vec3(0, -1, 0), {1, 0, 0}));
+	EXPECT_TRUE(near(blender * glm::vec3(0, 0, 1), {0, 0, 1}));
+	EXPECT_TRUE(near(blender * glm::vec3(1, 0, 0), {0, 1, 0}));
+	// Facing +Z with Y up: +Z becomes +X, +Y becomes +Z
+	const glm::quat yUp = axesRotation({0, 0, 1}, {0, 1, 0});
+	EXPECT_TRUE(near(yUp * glm::vec3(0, 0, 1), {1, 0, 0}));
+	EXPECT_TRUE(near(yUp * glm::vec3(0, 1, 0), {0, 0, 1}));
+	EXPECT_THROW(axesRotation({1, 0, 0}, {1, 0, 0}), mt_exception);
 }

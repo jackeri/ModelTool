@@ -11,6 +11,7 @@
 #include "mesh_tools.h"
 #include "mesh_optimize.h"
 #include "texture_export.h"
+#include "model_export.h"
 #include "model_gltf_write.h"
 #include "shader_script.h"
 #include "player.h"
@@ -49,6 +50,10 @@ namespace mt::cli {
 			bool hasFrames = false;					  ///< --frames was given
 			int firstFrame = 0, lastFrame = -1;		  ///< --frames first:last
 			float scale = 1.0f;						  ///< --scale
+			glm::quat rotation{1, 0, 0, 0};			  ///< --rotate, all of them in order
+			bool rotate = false;					  ///< --rotate was given
+			std::string forward{};					  ///< --forward
+			std::string up{};						  ///< --up
 			std::string normals{};					  ///< --normals smooth|seams|flat
 			float weld = -1.0f;						  ///< --weld distance, negative for no welding
 			bool weldMeshes = false;				  ///< --weld-meshes: weld across meshes too
@@ -178,6 +183,27 @@ namespace mt::cli {
 					if (!(options.scale > 0))
 					{
 						throw UsageError("The scale must be larger than 0");
+					}
+				}
+				else if (arg == "--rotate" || arg == "--forward" || arg == "--up")
+				{
+					const std::string text = value();
+					try
+					{
+						if (arg == "--rotate")
+						{
+							options.rotation = glm::normalize(model::parseRotation(text) * options.rotation);
+							options.rotate = true;
+						}
+						else
+						{
+							(void)model::parseAxis(text);
+							(arg == "--forward" ? options.forward : options.up) = text;
+						}
+					}
+					catch (const mt_exception &ex)
+					{
+						throw UsageError(ex.what());
 					}
 				}
 				else if (arg == "--weld")
@@ -728,6 +754,35 @@ namespace mt::cli {
 				model.lastExportFrame = options.lastFrame;
 			}
 
+			// The axes first, so a pose sees the model upright
+			if (options.rotate || !options.forward.empty() || !options.up.empty())
+			{
+				glm::quat rotation{1, 0, 0, 0};
+				if (!options.forward.empty() || !options.up.empty())
+				{
+					const glm::vec3 up = options.up.empty() ? glm::vec3(0, 0, 1) : model::parseAxis(options.up);
+					if (!options.forward.empty())
+					{
+						rotation = model::axesRotation(model::parseAxis(options.forward), up);
+					}
+					else if (up.z < -0.5f)
+					{
+						rotation = glm::angleAxis(glm::pi<float>(), glm::vec3(1, 0, 0));
+					}
+					else if (up.z < 0.5f)
+					{
+						rotation = glm::angleAxis(glm::half_pi<float>(), glm::normalize(glm::cross(up, glm::vec3(0, 0, 1))));
+					}
+				}
+				rotation = glm::normalize(options.rotation * rotation);
+				model.transform.rotation = glm::normalize(rotation * model.transform.rotation);
+				model.transform.location = rotation * model.transform.location;
+				model::bakeTransform(model);
+				const glm::vec3 angles = glm::degrees(glm::eulerAngles(rotation));
+				out << "Rotated the model (x " << std::round(angles.x * 100) / 100 << ", y " << std::round(angles.y * 100) / 100 << ", z "
+					<< std::round(angles.z * 100) / 100 << " degrees)\n";
+			}
+
 			if (options.pose)
 			{
 				auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(&model);
@@ -989,6 +1044,12 @@ namespace mt::cli {
 			   "  --pose t|a[:degrees]  convert: replace the frames with a T- or A-pose (arms 40 degrees down, or the\n"
 			   "                        given degrees) of a Biped skeleton, from the first --frames frame or frame 0\n"
 			   "  --scale s             convert: scale the model\n"
+			   "  --forward axis        convert: the direction the model faces as it loads (x, y, z, -x, -y, -z);\n"
+			   "                        it is turned to face +X, the game's forward. Models from Blender face -y:\n"
+			   "                        --forward -y (glTF and FBX are already Z up when they load)\n"
+			   "  --up axis             convert: the model's up direction as it loads (default z); it is turned to +Z\n"
+			   "  --rotate x:d,y:d,z:d  convert: turn the model around the X, Y and Z axes by degrees, in the given\n"
+			   "                        order (repeatable, after --forward / --up), like --rotate z:90\n"
 			   "  --remove-mesh name    convert: remove a mesh (repeatable)\n"
 			   "  --merge-meshes        convert: merge the meshes that use the same material\n"
 			   "  --mirror x|y|z        convert: mirror the model (bones and tags too) on an axis\n"

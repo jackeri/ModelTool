@@ -259,3 +259,52 @@ TEST(CliTest, CaseSensitive)
 	auto exact = run({"--base", "data", "--case-sensitive", "info", "MODELS/MD3/TUBE.md3"});
 	EXPECT_EQ(exact.code, cli::EXIT_FAILED);
 }
+
+TEST(CliTest, ConvertAxes)
+{
+	std::filesystem::create_directories("tmp/cli_axes");
+	io::FileSystem disk;
+	auto load = [&](const std::string &path) {
+		return std::unique_ptr<Model>(model::io::loadModel(disk.loadFile(std::filesystem::absolute(path).string())));
+	};
+
+	// A model facing -Y (like one from Blender) turned to face +X: -Y goes to +X, +X to +Y, Z stays
+	auto result = run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/tube.md3", "--forward", "-y"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_TRUE(contains(result.out, "Rotated the model"));
+	auto before = load("data/models/md3/tube.md3");
+	auto after = load("tmp/cli_axes/tube.md3");
+	const auto &a = dynamic_cast<model::morph::MorphModel &>(*before).meshes[0].frames[0];
+	const auto &b = dynamic_cast<model::morph::MorphModel &>(*after).meshes[0].frames[0];
+	ASSERT_EQ(a.size(), b.size());
+	for (size_t v = 0; v < a.size(); v++)
+	{
+		const glm::vec3 expected{-a[v].pos.y, a[v].pos.x, a[v].pos.z};
+		EXPECT_NEAR(glm::distance(b[v].pos, expected), 0.0f, 0.02f) << v; // MD3 stores 1/64 units
+	}
+
+	// Y up (like an unconverted export) to Z up, then --rotate after it; bones and frames turn along
+	result = run({"convert", "data/models/mdm/mannequin.mdm", "tmp/cli_axes/m.mdm", "tmp/cli_axes/m.mdx", "--animation",
+				  "data/models/mdm/mannequin.mdx", "--up", "y", "--rotate", "z:90"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	auto original = load("data/models/mdm/mannequin.mdm");
+	model::io::loadAnimation(original.get(), disk.loadFile(std::filesystem::absolute("data/models/mdm/mannequin.mdx").string()));
+	auto turned = load("tmp/cli_axes/m.mdm");
+	model::io::loadAnimation(turned.get(), disk.loadFile(std::filesystem::absolute("tmp/cli_axes/m.mdx").string()));
+	const auto &bones = dynamic_cast<model::skeletal::SkeletalModel &>(*original).joints;
+	const auto &turnedBones = dynamic_cast<model::skeletal::SkeletalModel &>(*turned).joints;
+	// Up y: +Y goes to +Z (90 degrees around X), then 90 degrees around Z
+	const glm::quat expected
+		= glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 0, 1)) * glm::angleAxis(glm::radians(90.0f), glm::vec3(1, 0, 0));
+	for (size_t bone = 0; bone < bones.size(); bone++)
+	{
+		EXPECT_NEAR(glm::distance(turnedBones[bone].frames[3].location, expected * bones[bone].frames[3].location), 0.0f, 0.05f) << bone;
+	}
+
+	// Errors
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--forward", "q"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--rotate", "z"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--rotate", "w:90"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--forward", "x", "--up", "-x"}).code, cli::EXIT_FAILED);
+	std::filesystem::remove_all("tmp/cli_axes");
+}

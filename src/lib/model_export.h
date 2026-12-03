@@ -60,4 +60,27 @@ namespace mt::model {
 	 * @return tag
 	 */
 	skeletal::BoneTag boneTagFromJoint(const skeletal::SkeletalModel &model, int index);
+
+	/**
+	 * Parse turns around the model axes, applied in order: "z:90", "x:-90,z:180"
+	 * @param text axis:degrees pairs, separated by commas
+	 * @return the rotation of all the turns
+	 * @throws mt::mt_exception for invalid text
+	 */
+	glm::quat parseRotation(const std::string &text);
+
+	/**
+	 * Parse an axis: x, y or z with an optional sign ("-y", "+z")
+	 * @throws mt::mt_exception for invalid text
+	 */
+	glm::vec3 parseAxis(const std::string &text);
+
+	/**
+	 * The rotation that turns a model facing forward and standing along up into the game's axes: forward becomes +X,
+	 * up becomes +Z (so the model's left is +Y)
+	 * @param forward the direction the model faces, as loaded
+	 * @param up the model's up direction, as loaded
+	 * @throws mt::mt_exception if forward and up are not at right angles
+	 */
+	glm::quat axesRotation(const glm::vec3 &forward, const glm::vec3 &up);
 }

@@ -340,4 +340,82 @@ namespace mt::model {
 		out->validate();
 		return out;
 	}
+
+	glm::vec3 parseAxis(const std::string &text)
+	{
+		std::string axis = tools::lowercase(text);
+		float sign = 1.0f;
+		if (!axis.empty() && (axis[0] == '-' || axis[0] == '+'))
+		{
+			sign = axis[0] == '-' ? -1.0f : 1.0f;
+			axis.erase(0, 1);
+		}
+		if (axis == "x")
+		{
+			return {sign, 0, 0};
+		}
+		if (axis == "y")
+		{
+			return {0, sign, 0};
+		}
+		if (axis == "z")
+		{
+			return {0, 0, sign};
+		}
+		throw mt_ex("Invalid axis, expected x, y or z with an optional sign (like -y): " + text);
+	}
+
+	glm::quat parseRotation(const std::string &text)
+	{
+		glm::quat rotation{1, 0, 0, 0};
+		std::stringstream parts(text);
+		std::string part;
+		bool any = false;
+		while (std::getline(parts, part, ','))
+		{
+			const size_t colon = part.find(':');
+			if (colon == std::string::npos)
+			{
+				throw mt_ex("Invalid rotation, expected axis:degrees (like z:90): " + part);
+			}
+			const glm::vec3 axis = parseAxis(part.substr(0, colon));
+			float degrees = 0.0f;
+			try
+			{
+				size_t used = 0;
+				const std::string number = part.substr(colon + 1);
+				degrees = std::stof(number, &used);
+				if (used != number.size() || !std::isfinite(degrees))
+				{
+					throw std::invalid_argument(number);
+				}
+			}
+			catch (const std::exception &)
+			{
+				throw mt_ex("Invalid rotation degrees: " + part);
+			}
+			// Later turns go after the earlier ones, around the model axes
+			rotation = glm::normalize(glm::angleAxis(glm::radians(degrees), axis) * rotation);
+			any = true;
+		}
+		if (!any)
+		{
+			throw mt_ex("Empty rotation, expected axis:degrees (like z:90)");
+		}
+		return rotation;
+	}
+
+	glm::quat axesRotation(const glm::vec3 &forward, const glm::vec3 &up)
+	{
+		if (glm::length(forward) < 1e-6f || glm::length(up) < 1e-6f
+			|| std::abs(glm::dot(glm::normalize(forward), glm::normalize(up))) > 1e-4f)
+		{
+			throw mt_ex("The forward and up axes must be at right angles");
+		}
+		const glm::vec3 f = glm::normalize(forward), u = glm::normalize(up);
+		const glm::vec3 left = glm::cross(u, f);
+		// Rows: the model's forward, left and up become X, Y and Z
+		const glm::mat3 toGame = glm::transpose(glm::mat3(f, left, u));
+		return glm::normalize(glm::quat_cast(toGame));
+	}
 }
