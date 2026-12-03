@@ -87,8 +87,9 @@ namespace mt::model {
 		}
 
 		/**
-		 * Torso settings of a joint node from its extras (Blender writes a bone's custom properties there with
-		 * "Include > Custom Properties"): "torsoWeight": 0..1, "torsoParent": true
+		 * Torso settings of a joint node from its extras (Blender writes a pose bone's custom properties there with
+		 * "Include > Custom Properties"; those on the bone data are not exported): "torsoWeight": 0..1,
+		 * "torsoParent": true
 		 */
 		void readTorsoExtras(const tg3_node &node, import::Node &joint)
 		{

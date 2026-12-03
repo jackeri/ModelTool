@@ -262,8 +262,9 @@ MDS export logs the same warnings.
 Torso weights (MDX / MDS): in the game a bone with a torso weight takes that much of its rotation from the torso
 animation, turned around the torso parent bone; that is how the upper body plays its own animation. Bones named like
 ET's Biped skeleton get ET's weights and `Bip01 Spine` as the torso parent. Any other skeleton can set them in the
-glTF: a joint node's extras `"torsoWeight": 0.5` and `"torsoParent": true` (in Blender, custom properties on the bones,
-exported with Include > Custom Properties; ModelTool's glTF export writes them too). On the command line,
+glTF: a joint node's extras `"torsoWeight": 0.5` and `"torsoParent": true` (in Blender, custom properties on the pose
+bones, exported with Include > Custom Properties; Blender does not export custom properties on the bone data, the
+ones set in Edit Mode; ModelTool's glTF export writes the extras too). On the command line,
 `--torso-weight "mp40_*=0.5"` (a name or a pattern with `*` and `?`, repeatable, later ones win) and
 `--torso-parent bone` set them last. Weights must be 0..1 and the torso parent can not have a weight itself.
 `mt info` lists each bone's distance to its parent (what MDX stores), torso weight and the torso parent. In the app

@@ -612,7 +612,7 @@ namespace mt::model {
 					const Point point = local(j, rest);
 					joint.translation = point.location;
 					joint.rotation = point.rotation;
-					// The ET torso settings as extras (our importer reads them back, Blender keeps them as custom properties)
+					// The ET torso settings as extras (our importer reads them back)
 					if (model.joints[j].torsoWeight > 0.0f)
 					{
 						joint.extras = "\"torsoWeight\":" + std::to_string(model.joints[j].torsoWeight);
