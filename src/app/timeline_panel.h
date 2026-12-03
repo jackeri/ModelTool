@@ -2,6 +2,7 @@
 
 #include "mt.h"
 #include "pose_edit.h"
+#include "keyframes.h"
 
 #include <functional>
 
@@ -27,6 +28,11 @@ namespace mt {
 		void drawToolbar();
 
 		/**
+		 * A model with bones and no frames: start an animation
+		 */
+		void drawStart();
+
+		/**
 		 * The ruler with the sequences, the selection and the shown frame
 		 */
 		void drawTrack();
@@ -39,9 +45,11 @@ namespace mt {
 		 */
 		static void change(const char *label, const std::function<void()> &operation, const model::skeletal::FrameRange *posed = nullptr);
 
-		float frameWidth = 8.0f; ///< pixels per frame
-		int dragAnchor = -1;	 ///< frame a Shift+drag selection started at
-		bool scrubbing = false;	 ///< the shown frame follows the mouse
-		int followFrame = -1;	 ///< frame the view last scrolled to
+		float frameWidth = 8.0f;							///< pixels per frame
+		int insertCount = 1;								///< frames the insert button adds
+		model::skeletal::KeyOptions keyOptions{1.0f, 0.1f}; ///< tolerance of Find keys
+		int dragAnchor = -1;								///< frame a Shift+drag selection started at
+		bool scrubbing = false;								///< the shown frame follows the mouse
+		int followFrame = -1;								///< frame the view last scrolled to
 	};
 }

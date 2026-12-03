@@ -92,6 +92,15 @@ Every binary loader checks the file against its size, so broken files give an er
   reverse; copy the pose of a frame and paste it, mirror the pose left to right (Biped "L" / "R" names and other
   left / right naming, the bones' axes matched from the most symmetric frame), both blended over the Ease frames. The
   sequences and export frames follow inserted and deleted frames
+- Animate a model with bones and no frames (MD5 mesh, glTF / FBX without animations, ...): Start animation in the
+  timeline makes frames of the bind pose with a sequence and keys on the first and last frame; pose bones in the
+  gizmo's Key frame mode and the frames between the keys are interpolated (cubic, each bone in its parent's space).
+  Insert (+) adds any number of frames after the shown one
+- Key frames for baked animations: Find keys in the timeline finds per bone the key frames that give the frames back
+  within a rotation / location tolerance (every sequence starts and ends with keys, nothing is interpolated across
+  sequences); the keys show on the ruler (of the selected bone, else of all bones), with previous / next key, add and
+  remove key, interpolate the selection from the keys and clear keys. Keys are for editing: the formats store every
+  frame, so an export writes the interpolated frames
 - Inverse kinematics for posing: with IK on in the gizmo toolbar, moving (G) a hand or foot bends the arm or leg (two
   bones, solved exactly; the elbow or knee keeps the side it bends to, the hand or foot keeps its rotation); longer
   chains (Chain 3 to 6, like the head with the neck and spine) use FABRIK. Pin in the timeline holds the selected bone

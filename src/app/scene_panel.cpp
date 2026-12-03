@@ -718,6 +718,32 @@ namespace mt {
 				{
 					model::skeletal::moveBone(*skeletal, bone, now.location - poseStartPoint.location, frame, poseRange);
 				}
+				// Key mode: the frame becomes a key of the changed bones and the frames around follow
+				if (view.poseFrames == PoseFrames::Key)
+				{
+					std::vector<int> changed{bone};
+					if (mode != GizmoMode::Rotate && view.poseIk)
+					{
+						try
+						{
+							changed = model::skeletal::ikChain(*skeletal, bone, view.ikLength);
+						}
+						catch (const std::exception &)
+						{}
+					}
+					for (int key : changed)
+					{
+						model::skeletal::addKey(*skeletal, key, frame);
+					}
+					model::skeletal::interpolateAround(*skeletal, changed, frame);
+					for (const auto &segment : model::skeletal::keySegments(*skeletal))
+					{
+						if (frame >= segment.first && frame <= segment.second)
+						{
+							poseRange = {segment.first, segment.second};
+						}
+					}
+				}
 				state.edited(mode == GizmoMode::Rotate ? "Rotate bone" : (view.poseIk ? "Move bone with IK" : "Move bone"));
 				return;
 			}
@@ -741,6 +767,11 @@ namespace mt {
 	{
 		const auto &state = singleton<State>();
 		model::skeletal::FrameRange range{frame, frame, state.view.poseEase, state.view.poseEase};
+		if (state.view.poseFrames == PoseFrames::Key)
+		{
+			// The keys blend the change into the frames around
+			return {frame, frame, 0, 0};
+		}
 		if (state.view.poseFrames == PoseFrames::Sequence)
 		{
 			range.first = std::min(state.playback.first(), frame);
@@ -822,10 +853,12 @@ namespace mt {
 		{
 			int frames = int(view.poseFrames);
 			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-			ImGui::Combo("##frames", &frames, "This frame\0Played range\0All frames\0Timeline selection\0");
+			ImGui::Combo("##frames", &frames, "This frame\0Played range\0All frames\0Timeline selection\0Key frame\0");
 			view.poseFrames = PoseFrames(frames);
 			ImGui::SetItemTooltip("Frames the change goes to: the shown frame, the played range (the sequence), every frame or\n"
 								  "the frames selected in the timeline (Shift+drag there).\n"
+								  "Key frame: the shown frame becomes a key of the bone and the frames between the keys\n"
+								  "around it are interpolated again (find or add keys in the timeline).\n"
 								  "In other frames the bone turns the same in its own space, like an animation layer");
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);

@@ -53,9 +53,15 @@ namespace mt {
 
 		auto &state = singleton<State>();
 		auto *skeletal = dynamic_cast<SkeletalModel *>(state.model.get());
-		if (!skeletal || !skeletal->hasFrames())
+		if (!skeletal)
 		{
 			ImGui::TextDisabled("The timeline edits the frames of skeletal models (MDX, MD5, glTF, FBX, ...)");
+			ImGui::End();
+			return;
+		}
+		if (!skeletal->hasFrames())
+		{
+			drawStart();
 			ImGui::End();
 			return;
 		}
@@ -85,6 +91,44 @@ namespace mt {
 			spdlog::get(MT_LOGGER)->error("{} failed: {}", label, ex.what());
 		}
 		state.framesChanged();
+	}
+
+	void TimelinePanel::drawStart()
+	{
+		auto &state = singleton<State>();
+		auto &model = dynamic_cast<SkeletalModel &>(*state.model);
+		if (model.joints.empty())
+		{
+			ImGui::TextDisabled("The model has no bones yet. An MDM gets its skeleton from its MDX: File > Load animation.");
+			return;
+		}
+		static int count = 40;
+		static int fps = 20;
+		static std::string name = "animation";
+		ImGui::Text("The model has %zu bones and no frames.", model.joints.size());
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+		ImGui::InputInt("Frames", &count);
+		count = std::clamp(count, 1, 100000);
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+		ImGui::InputInt("FPS", &fps);
+		fps = std::clamp(fps, 1, 1000);
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+		ImGui::InputText("Sequence", &name);
+		ImGui::SameLine();
+		if (ImGui::Button(ICON_FA_FILM " Start animation"))
+		{
+			change("Start animation", [&] {
+				model::skeletal::createAnimation(model, count, fps, name);
+				state.resetPlayback();
+				state.showFrame(0);
+				state.view.poseFrames = PoseFrames::Key;
+			});
+		}
+		ImGui::SetItemTooltip("Frames of the bind pose with a sequence over them, and keys on the first and last frame of\n"
+							  "every bone. Pose bones with the gizmo in Key frame mode: each posed frame becomes a key\n"
+							  "and the frames between the keys are interpolated");
 	}
 
 	void TimelinePanel::drawToolbar()
@@ -171,12 +215,25 @@ namespace mt {
 		const auto [first, last] = targetFrames(state);
 		const bool canEdit = !bindPose && !playback.isPlaying();
 		const std::string what = view.selectionFirst >= 0 ? "the selected frames" : "the shown frame";
-		if (button(ICON_FA_PLUS, "Insert a copy of the shown frame after it", canEdit))
+		if (button(ICON_FA_PLUS, "Insert copies of the shown frame after it", canEdit))
 		{
-			change("Insert frame", [&] {
-				model::skeletal::insertFrames(model, shown + 1, 1, shown);
-				model.currentFrame = shown + 1;
-			});
+			ImGui::OpenPopup("insert");
+		}
+		if (ImGui::BeginPopup("insert"))
+		{
+			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+			ImGui::InputInt("Frames", &insertCount);
+			insertCount = std::clamp(insertCount, 1, 100000);
+			ImGui::TextDisabled("Copies of frame %d go after it; a sequence it is in grows", shown);
+			if (ImGui::Button("Insert"))
+			{
+				change("Insert frames", [&] {
+					model::skeletal::insertFrames(model, shown + 1, insertCount, shown);
+					model.currentFrame = shown + insertCount;
+				});
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
 		}
 		if (button(ICON_FA_CLONE, ("Duplicate " + what + " (the copies come right after)").c_str(), canEdit))
 		{
@@ -228,6 +285,94 @@ namespace mt {
 		{
 			change("Pin bone", [&] { model::skeletal::pinBone(model, view.selectedBone, view.ikLength, shown, range); }, &range);
 		}
+		ImGui::TextDisabled("|");
+		ImGui::SameLine();
+
+		// Keys: the selected bone's, else every bone's
+		const int keyBone = boneSelected ? view.selectedBone : -1;
+		const std::string whose = boneSelected ? model.joints[size_t(keyBone)].name : std::string("every bone");
+		if (button(ICON_FA_KEY " Find keys",
+				   "Find key frames that give the frames back (like an animation program has them);\n"
+				   "then pose in Key frame mode and the frames between the keys follow",
+				   canEdit))
+		{
+			ImGui::OpenPopup("find keys");
+		}
+		if (ImGui::BeginPopup("find keys"))
+		{
+			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+			ImGui::SliderFloat("Rotation", &keyOptions.angle, 0.1f, 10.0f, "%.1f degrees", ImGuiSliderFlags_Logarithmic);
+			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+			ImGui::SliderFloat("Location", &keyOptions.distance, 0.01f, 2.0f, "%.2f units", ImGuiSliderFlags_Logarithmic);
+			ImGui::TextDisabled("How far the frames between keys may be from the frames now;\n"
+								"larger values give fewer keys. Every sequence starts and ends with keys.");
+			if (ImGui::Button("Find"))
+			{
+				change("Find keys", [&] {
+					const size_t keys = model::skeletal::findKeys(model, keyOptions);
+					spdlog::get(MT_LOGGER)->info("Found {} keys ({} frames are a key of some bone)", keys,
+												 model::skeletal::keyFrames(model, -1).size());
+				});
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
+		}
+		const bool keys = model::skeletal::hasKeys(model);
+		if (keys)
+		{
+			const auto frames = model::skeletal::keyFrames(model, keyBone);
+			const auto previous = std::lower_bound(frames.begin(), frames.end(), shown);
+			const auto next = std::upper_bound(frames.begin(), frames.end(), shown);
+			if (button(ICON_FA_CHEVRON_LEFT "##key", ("Previous key of " + whose).c_str(), previous != frames.begin()))
+			{
+				state.showFrame(*std::prev(previous));
+			}
+			if (button(ICON_FA_CHEVRON_RIGHT "##key", ("Next key of " + whose).c_str(), next != frames.end()))
+			{
+				state.showFrame(*next);
+			}
+			if (button(ICON_FA_PLUS_CIRCLE "##key", ("Make the shown frame a key of " + whose).c_str(), canEdit))
+			{
+				change("Add key", [&] {
+					for (int bone = 0; bone < int(model.joints.size()); bone++)
+					{
+						if (keyBone < 0 || bone == keyBone)
+						{
+							model::skeletal::addKey(model, bone, shown);
+						}
+					}
+				});
+			}
+			const bool isKey = std::binary_search(frames.begin(), frames.end(), shown);
+			if (button(ICON_FA_MINUS_CIRCLE "##key",
+					   ("Remove the key of " + whose + " on the shown frame; the frames follow the keys around").c_str(), canEdit && isKey))
+			{
+				change("Remove key", [&] {
+					for (int bone = 0; bone < int(model.joints.size()); bone++)
+					{
+						if (keyBone < 0 || bone == keyBone)
+						{
+							model::skeletal::removeKey(model, bone, shown);
+						}
+					}
+				});
+			}
+			if (button(ICON_FA_REFRESH "##key", ("Interpolate " + what + " from the keys of " + whose).c_str(), canEdit))
+			{
+				const model::skeletal::FrameRange keyRange{first, last};
+				change(
+					"Interpolate keys",
+					[&, first = first, last = last] {
+						model::skeletal::interpolateKeys(model, keyBone >= 0 ? std::vector<int>{keyBone} : std::vector<int>{}, first, last);
+					},
+					&keyRange);
+			}
+			if (button(ICON_FA_ERASER "##keys", "Clear every key (the frames stay)", canEdit))
+			{
+				change("Clear keys", [&] { model::skeletal::clearKeys(model); });
+			}
+		}
+
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
 		ImGui::SliderInt("Ease", &view.poseEase, 0, 30);
 		ImGui::SetItemTooltip("Frames before and after that blend paste, mirror and bone posing in and out");
@@ -417,6 +562,25 @@ namespace mt {
 			const std::string label = animation.name + (animation.reversed ? " " ICON_FA_BACKWARD : "");
 			draw->AddText({a.x + 3.0f, a.y + (laneHeight - 2.0f - line) * 0.5f}, IM_COL32(20, 20, 20, 255), label.c_str());
 			draw->PopClipRect();
+		}
+
+		// Keys of the selected bone, else of any bone
+		if (const auto *skeletal = dynamic_cast<const SkeletalModel *>(&model); skeletal && model::skeletal::hasKeys(*skeletal))
+		{
+			const bool boneKeys
+				= view.editTarget == EditTarget::Bone && view.selectedBone >= 0 && view.selectedBone < int(skeletal->joints.size());
+			const ImU32 key = boneKeys ? IM_COL32(255, 200, 60, 255) : IM_COL32(200, 170, 90, 200);
+			const float y = origin.y + rulerHeight - line * 0.35f;
+			const float size = std::clamp(frameWidth * 0.45f, 2.0f, line * 0.3f);
+			for (int frame : model::skeletal::keyFrames(*skeletal, boneKeys ? view.selectedBone : -1))
+			{
+				const float x = frameX(frame) + frameWidth * 0.5f;
+				if (x < left - size || x > right + size)
+				{
+					continue;
+				}
+				draw->AddQuadFilled({x, y - size}, {x + size, y}, {x, y + size}, {x - size, y}, key);
+			}
 		}
 
 		// Selection and shown frame

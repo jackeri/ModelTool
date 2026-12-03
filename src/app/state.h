@@ -4,6 +4,7 @@
 #include "model.h"
 #include "model_history.h"
 #include "frame_edit.h"
+#include "keyframes.h"
 #include "model_md3.h"
 #include "morph_model.h"
 #include "filesystem.h"
@@ -33,10 +34,11 @@ namespace mt {
 	/*! Frames a bone pose change applies to */
 	enum class PoseFrames
 	{
-		Current,  ///< the shown frame
-		Sequence, ///< the played range (the sequence)
-		All,	  ///< every frame
-		Selection ///< the frames selected in the timeline (the shown frame when nothing is selected)
+		Current,   ///< the shown frame
+		Sequence,  ///< the played range (the sequence)
+		All,	   ///< every frame
+		Selection, ///< the frames selected in the timeline (the shown frame when nothing is selected)
+		Key		   ///< the shown frame becomes a key of the changed bones, the frames around follow the keys
 	};
 
 	/*! What the edit gizmo does */

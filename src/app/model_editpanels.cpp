@@ -27,6 +27,10 @@ namespace mt {
 		if (!model.hasFrames())
 		{
 			ImGui::TextDisabled("No animation frames");
+			if (skeletal && !skeletal->joints.empty())
+			{
+				ImGui::TextDisabled("Start an animation in the Timeline (next to the log)");
+			}
 			return;
 		}
 
