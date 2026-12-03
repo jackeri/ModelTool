@@ -266,7 +266,10 @@ glTF: a joint node's extras `"torsoWeight": 0.5` and `"torsoParent": true` (in B
 exported with Include > Custom Properties; ModelTool's glTF export writes them too). On the command line,
 `--torso-weight "mp40_*=0.5"` (a name or a pattern with `*` and `?`, repeatable, later ones win) and
 `--torso-parent bone` set them last. Weights must be 0..1 and the torso parent can not have a weight itself.
-`mt info` lists each bone's distance to its parent (what MDX stores), torso weight and the torso parent.
+`mt info` lists each bone's distance to its parent (what MDX stores), torso weight and the torso parent. In the app
+the Bones panel shows the torso weights and the torso parent in the bone list, warns about settings the game can not
+use, sets a weight for every bone the filter lists (a part of the name or a pattern like `mp40_*`) and shows each
+bone's distance to its parent.
 
 Animation frames from glTF and FBX: the animations are sampled at 24 frames per second (glTF) or the file's rate
 (FBX); `--fps n` sets the rate. Each glTF animation (a Blender action) becomes one sequence with every frame from its

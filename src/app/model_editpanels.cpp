@@ -2,6 +2,7 @@
 #include "state.h"
 #include "skeletal_model.h"
 #include "skeletal_tools.h"
+#include "et_armature.h"
 #include "mesh_tools.h"
 #include "morph_model.h"
 #include "ui_widgets.h"
@@ -338,6 +339,15 @@ namespace mt {
 		ImGui::SetItemTooltip("Click a bone, or its joint in the scene, to pose it with the gizmo in the shown frame\n"
 							  "(R rotates, G moves; the toolbar picks the frames the change goes to). Ctrl+Z undoes.");
 		undoable(boneCombo("Torso parent", model->joints, model->torsoParent, true), "Torso parent");
+		ImGui::SameLine();
+		ImGui::TextDisabled("(?)");
+		ImGui::SetItemTooltip("MDX / MDS: a bone with a torso weight takes that much of its rotation from the torso\n"
+							  "animation (the upper body's own animation), turned around the torso parent.\n"
+							  "The torso parent itself has no weight. MDM keeps neither");
+		for (const auto &problem : model::et::checkTorso(*model))
+		{
+			ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), ICON_FA_EXCLAMATION_TRIANGLE " %s", problem.c_str());
+		}
 
 		if (undoable(ImGui::Button(ICON_FA_CHECK " Bake tags"), "Bake tags"))
 		{
@@ -350,19 +360,56 @@ namespace mt {
 		}
 
 		ImGui::InputText("Filter", &boneFilter);
+		ImGui::SetItemTooltip("Part of a bone name, or a pattern with * and ? (like mp40_*); the case is ignored");
+		// A filter with * or ? is a whole name pattern, else a part of the name
+		const bool pattern = boneFilter.find_first_of("*?") != std::string::npos;
+		auto listed = [&](const std::string &name) {
+			return boneFilter.empty() || model::et::matchesBoneName(name, pattern ? boneFilter : "*" + boneFilter + "*");
+		};
+		if (!boneFilter.empty())
+		{
+			ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+			ImGui::SliderFloat("##filterWeight", &filterTorsoWeight, 0.0f, 1.0f, "torso weight %.2f");
+			ImGui::SameLine();
+			if (undoable(ImGui::Button("Set for the listed bones"), "Torso weight"))
+			{
+				size_t count = 0;
+				for (auto &joint : model->joints)
+				{
+					if (listed(joint.name))
+					{
+						joint.torsoWeight = filterTorsoWeight;
+						count++;
+					}
+				}
+				spdlog::get(MT_LOGGER)->info("Torso weight {} for {} bones", filterTorsoWeight, count);
+			}
+		}
 
 		for (size_t i = 0; i < model->joints.size(); i++)
 		{
 			auto &joint = model->joints[i];
-			if (!boneFilter.empty() && joint.name.find(boneFilter) == std::string::npos)
+			if (!listed(joint.name))
 			{
 				continue;
 			}
 
 			ImGui::PushID(int(i));
 			const bool boneSelected = state.view.editTarget == EditTarget::Bone && state.view.selectedBone == int(i);
+			// The torso settings show in the list, so a rig can be checked at a glance
+			std::string torso;
+			if (int(i) == model->torsoParent)
+			{
+				torso = "  [torso parent]";
+			}
+			else if (joint.torsoWeight > 0.0f)
+			{
+				char weight[32];
+				std::snprintf(weight, sizeof(weight), "  [torso %.2f]", double(joint.torsoWeight));
+				torso = weight;
+			}
 			const bool open = ImGui::TreeNodeEx("bone", ImGuiTreeNodeFlags_OpenOnArrow | (boneSelected ? ImGuiTreeNodeFlags_Selected : 0),
-												"%zu: %s%s", i, joint.name.c_str(), joint.asTag ? " (tag)" : "");
+												"%zu: %s%s%s", i, joint.name.c_str(), joint.asTag ? " (tag)" : "", torso.c_str());
 			if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
 			{
 				state.selectBone(boneSelected ? -1 : int(i));
@@ -372,6 +419,16 @@ namespace mt {
 				ImGui::InputText("Name", &joint.name);
 				undoable("Rename bone");
 				ImGui::Text("Parent: %s", joint.parentId >= 0 ? model->joints[joint.parentId].name.c_str() : "(none)");
+				if (joint.parentId >= 0)
+				{
+					// What MDX / MDS store: the distance in the first frame (or the bind pose)
+					const auto &parent = model->joints[size_t(joint.parentId)];
+					const glm::vec3 a = joint.frames.empty() ? joint.location : joint.frames[0].location;
+					const glm::vec3 b = parent.frames.empty() ? parent.location : parent.frames[0].location;
+					ImGui::SameLine();
+					ImGui::TextDisabled("distance %.3f", double(glm::distance(a, b)));
+					ImGui::SetItemTooltip("MDX / MDS store this distance once; each frame keeps only the direction from the parent");
+				}
 
 				if (joint.asTag || canBeTag(*model, int(i)))
 				{

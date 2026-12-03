@@ -48,7 +48,8 @@ namespace mt {
 		void drawBonesMenu();
 		void drawSequencesMenu();
 
-		std::string sequenceFilter{}; ///< filter for the animation sequence list
-		std::string boneFilter{};	  ///< filter for the bone list
+		std::string sequenceFilter{};	///< filter for the animation sequence list
+		std::string boneFilter{};		///< filter for the bone list
+		float filterTorsoWeight = 0.5f; ///< weight "Set for the listed bones" gives
 	};
 }
