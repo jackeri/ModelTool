@@ -15,6 +15,8 @@ namespace mt::model::import {
 		int parent = -1;				 ///< parent node, needs to come before this node
 		glm::mat4 bind{1.0f};			 ///< world transform in the bind pose
 		std::vector<glm::mat4> frames{}; ///< world transform per frame
+		float torsoWeight = -1.0f;		 ///< torso weight from the file (glTF extras), -1 when not given
+		bool torsoParent = false;		 ///< the file marks this bone as the torso parent
 	};
 
 	/*! Bone influence of a vertex */

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <sstream>
 
 using namespace mt;
@@ -338,4 +339,50 @@ TEST(CliTest, ConvertSlidingBones)
 	EXPECT_EQ(run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/x.mdx", "--slide-tolerance", "-1"}).code,
 			  cli::EXIT_USAGE);
 	std::filesystem::remove_all("tmp/cli_slide");
+}
+
+TEST(CliTest, ConvertTorsoSettings)
+{
+	std::filesystem::create_directories("tmp/cli_torso");
+	const std::string bob = "data/models/md5/bob_lamp_update_export.md5mesh";
+	const std::string walk = "data/models/md5/bob_lamp_update_export.md5anim";
+
+	// Set on the command line, kept in the glTF extras, read back from them into the MDX
+	auto result = run({"convert", bob, "tmp/cli_torso/bob.glb", "--animation", walk, "--torso-weight", "upperarm*=0.5", "--torso-weight",
+					   "upperarm.R=0.75", "--torso-parent", "spine"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_TRUE(contains(result.out, "Torso weight 0.5 for 2 bones (upperarm*)"));
+	EXPECT_TRUE(contains(result.out, "Torso parent spine"));
+	result = run({"convert", "tmp/cli_torso/bob.glb", "tmp/cli_torso/bob.mdm", "tmp/cli_torso/bob.mdx"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+
+	io::FileSystem disk;
+	std::unique_ptr<Model> mdx(model::io::loadModel(disk.loadFile(std::filesystem::absolute("tmp/cli_torso/bob.mdm").string())));
+	model::io::loadAnimation(mdx.get(), disk.loadFile(std::filesystem::absolute("tmp/cli_torso/bob.mdx").string()));
+	const auto &skeletal = dynamic_cast<model::skeletal::SkeletalModel &>(*mdx);
+	std::map<std::string, float> weights;
+	for (const auto &joint : skeletal.joints)
+	{
+		weights[joint.name] = joint.torsoWeight;
+	}
+	EXPECT_EQ(weights["upperarm.L"], 0.5f);
+	EXPECT_EQ(weights["upperarm.R"], 0.75f);
+	EXPECT_EQ(weights["spine"], 0.0f);
+	ASSERT_GE(skeletal.torsoParent, 0);
+	EXPECT_EQ(skeletal.joints[size_t(skeletal.torsoParent)].name, "spine");
+
+	// mt info shows them
+	result = run({"info", "tmp/cli_torso/bob.glb"});
+	EXPECT_TRUE(contains(result.out, "upperarm.R  parent")) << result.out;
+	EXPECT_TRUE(contains(result.out, "torso weight 0.75"));
+	EXPECT_TRUE(contains(result.out, ", torso parent"));
+
+	// Errors: a weight outside 0..1, no bone matching, a torso parent with a weight of its own
+	EXPECT_EQ(run({"convert", bob, "tmp/cli_torso/x.mdm", "--torso-weight", "spine=2"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", bob, "tmp/cli_torso/x.mdm", "--torso-weight", "spine"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", bob, "tmp/cli_torso/x.mdm", "--torso-weight", "nothing*=0.5"}).code, cli::EXIT_FAILED);
+	result = run({"convert", bob, "tmp/cli_torso/x.mdm", "--torso-weight", "spine=0.5", "--torso-parent", "spine"});
+	EXPECT_EQ(result.code, cli::EXIT_FAILED);
+	EXPECT_TRUE(contains(result.err, "has a torso weight itself"));
+	std::filesystem::remove_all("tmp/cli_torso");
 }

@@ -322,3 +322,36 @@ TEST(EditingTest, scaleBounds)
 	expectVec(morph->frames[0].bounds.max, bounds.max * glm::vec3{3, 3, 1});
 	expectVec(morph->frames[0].localOrigin, (morph->frames[0].bounds.min + morph->frames[0].bounds.max) * 0.5f);
 }
+
+TEST(EtArmatureTest, TorsoSettings)
+{
+	EXPECT_TRUE(et::matchesBoneName("mp40_bolt", "mp40_*"));
+	EXPECT_TRUE(et::matchesBoneName("MP40_Bolt", "mp40_bol?"));
+	EXPECT_TRUE(et::matchesBoneName("a_b_c", "*_c"));
+	EXPECT_TRUE(et::matchesBoneName("abc", "*"));
+	EXPECT_FALSE(et::matchesBoneName("mp40", "mp40_*"));
+	EXPECT_FALSE(et::matchesBoneName("abcd", "abc"));
+
+	skeletal::SkeletalModel model;
+	for (const char *name : {"root", "spine", "mp40_body", "mp40_bolt"})
+	{
+		skeletal::Joint joint;
+		joint.name = name;
+		joint.parentId = int(model.joints.size()) - 1;
+		model.joints.push_back(joint);
+	}
+	EXPECT_EQ(et::setTorsoWeight(model, "mp40_*", 0.5f), 2);
+	EXPECT_EQ(model.joints[2].torsoWeight, 0.5f);
+	EXPECT_EQ(model.joints[1].torsoWeight, 0.0f);
+	EXPECT_THROW(et::setTorsoWeight(model, "nothing*", 0.5f), mt_exception);
+	EXPECT_THROW(et::setTorsoWeight(model, "spine", 1.5f), mt_exception);
+
+	// Weights without a torso parent, then a parent with a weight of its own, are problems
+	EXPECT_EQ(et::checkTorso(model).size(), 1);
+	et::setTorsoParent(model, "SPINE");
+	EXPECT_EQ(model.torsoParent, 1);
+	EXPECT_TRUE(et::checkTorso(model).empty());
+	et::setTorsoParent(model, "mp40_body");
+	EXPECT_EQ(et::checkTorso(model).size(), 1);
+	EXPECT_THROW(et::setTorsoParent(model, "nothing"), mt_exception);
+}

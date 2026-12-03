@@ -1,4 +1,6 @@
 #include "model_gltf.h"
+
+#include <optional>
 #include "image.h"
 #include "measure.h"
 #include "scene_import.h"
@@ -42,6 +44,22 @@ namespace mt::model {
 			return nullptr;
 		}
 
+		/*! A JSON number (or a bool as 0 / 1), nullopt for anything else */
+		std::optional<double> extraNumber(const tg3_value *value)
+		{
+			if (!value)
+			{
+				return std::nullopt;
+			}
+			switch (value->type)
+			{
+			case TG3_VALUE_REAL: return value->real_val;
+			case TG3_VALUE_INT: return double(value->int_val);
+			case TG3_VALUE_BOOL: return value->bool_val ? 1.0 : 0.0;
+			default: return std::nullopt;
+			}
+		}
+
 		/*! A member of a JSON object, nullptr if it is not there */
 		const tg3_value *member(const tg3_value *object, const char *key)
 		{
@@ -66,6 +84,27 @@ namespace mt::model {
 				return value->real_val;
 			}
 			return fallback;
+		}
+
+		/**
+		 * Torso settings of a joint node from its extras (Blender writes a bone's custom properties there with
+		 * "Include > Custom Properties"): "torsoWeight": 0..1, "torsoParent": true
+		 */
+		void readTorsoExtras(const tg3_node &node, import::Node &joint)
+		{
+			const tg3_value *extras = node.ext.extras;
+			if (const auto weight = extraNumber(member(extras, "torsoWeight")))
+			{
+				if (*weight < 0.0 || *weight > 1.0)
+				{
+					throw mt_ex("Bone " + joint.name + " has a torso weight outside 0..1 in its extras: " + std::to_string(*weight));
+				}
+				joint.torsoWeight = float(*weight);
+			}
+			if (const auto parent = extraNumber(member(extras, "torsoParent")))
+			{
+				joint.torsoParent = *parent != 0.0;
+			}
 		}
 
 		/*! Element of a JSON number array, fallback if it is not there */
@@ -552,6 +591,7 @@ namespace mt::model {
 						joint.name = "node" + std::to_string(node);
 					}
 					joint.bind = restWorld[node];
+					readTorsoExtras(gltf.nodes[node], joint);
 					for (int parent = parents[node]; parent >= 0; parent = parents[parent])
 					{
 						auto found = nodeIndex.find(parent);

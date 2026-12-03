@@ -169,6 +169,23 @@ namespace mt::model::import {
 
 			et::markTagBones(*model);
 			et::applyDefaultJointInformation(*model);
+			// Torso settings from the file override the defaults
+			for (size_t i = 0; i < scene.nodes.size() && i < model->joints.size(); i++)
+			{
+				if (scene.nodes[i].torsoWeight >= 0.0f)
+				{
+					if (scene.nodes[i].torsoWeight > 1.0f)
+					{
+						throw mt_ex("Bone " + scene.nodes[i].name
+									+ " has a torso weight over 1: " + std::to_string(scene.nodes[i].torsoWeight));
+					}
+					model->joints[i].torsoWeight = scene.nodes[i].torsoWeight;
+				}
+				if (scene.nodes[i].torsoParent)
+				{
+					model->torsoParent = int(i);
+				}
+			}
 
 			if (scene.numFrames > 0)
 			{

@@ -236,7 +236,7 @@ mt [--base folder]... <command> [options]
 
   --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --right axis, --rotate x:d,y:d,z:d, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
-  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --case-sensitive, --help, --version
+  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --torso-weight bone=w, --torso-parent bone, --case-sensitive, --help, --version
 ```
 
 ```
@@ -257,7 +257,16 @@ MDX and MDS store each bone's distance to its parent once (measured in the first
 direction. A bone that slides towards or away from its parent (a bolt, a magazine) would swing around the parent
 instead, so writing MDX / MDS warns for every bone whose distance changes more than `--slide-tolerance` (default 0.01
 units), with the frames and the largest difference; `--strict` makes it an error and writes nothing. The app's MDX /
-MDS export logs the same warnings. `--rotate` adds turns
+MDS export logs the same warnings.
+
+Torso weights (MDX / MDS): in the game a bone with a torso weight takes that much of its rotation from the torso
+animation, turned around the torso parent bone; that is how the upper body plays its own animation. Bones named like
+ET's Biped skeleton get ET's weights and `Bip01 Spine` as the torso parent. Any other skeleton can set them in the
+glTF: a joint node's extras `"torsoWeight": 0.5` and `"torsoParent": true` (in Blender, custom properties on the bones,
+exported with Include > Custom Properties; ModelTool's glTF export writes them too). On the command line,
+`--torso-weight "mp40_*=0.5"` (a name or a pattern with `*` and `?`, repeatable, later ones win) and
+`--torso-parent bone` set them last. Weights must be 0..1 and the torso parent can not have a weight itself.
+`mt info` lists each bone's distance to its parent (what MDX stores), torso weight and the torso parent. `--rotate` adds turns
 around the X, Y and Z axes in degrees, in the given order (`--rotate x:90,z:180`), after `--forward` / `--up`. The
 turn is baked into the vertices, bones, frames, tags and hitboxes before `--pose` and the other edits.
 

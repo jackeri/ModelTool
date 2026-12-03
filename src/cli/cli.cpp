@@ -13,6 +13,7 @@
 #include "texture_export.h"
 #include "model_export.h"
 #include "model_mdx.h"
+#include "et_armature.h"
 #include "model_gltf_write.h"
 #include "shader_script.h"
 #include "player.h"
@@ -39,39 +40,41 @@ namespace mt::cli {
 		/*! Parsed command line */
 		struct Options {
 			std::string command{};
-			std::vector<std::string> arguments{};	  ///< arguments of the command (files)
-			std::vector<std::string> basePaths{};	  ///< --base
-			std::vector<std::string> animations{};	  ///< --animation
-			std::string hitboxes{};					  ///< --hitboxes
-			std::string skin{};						  ///< --skin: write this skin's shaders into the model
-			std::vector<std::string> removeMeshes{};  ///< --remove-mesh name (repeatable)
-			bool mergeMeshes = false;				  ///< --merge-meshes
-			int mirror = -1;						  ///< --mirror x|y|z
-			std::string saveHitboxes{};				  ///< --save-hitboxes
-			bool hasFrames = false;					  ///< --frames was given
-			int firstFrame = 0, lastFrame = -1;		  ///< --frames first:last
-			float scale = 1.0f;						  ///< --scale
-			glm::quat rotation{1, 0, 0, 0};			  ///< --rotate, all of them in order
-			bool rotate = false;					  ///< --rotate was given
-			std::string forward{};					  ///< --forward
-			std::string up{};						  ///< --up
-			std::string right{};					  ///< --right
-			std::string normals{};					  ///< --normals smooth|seams|flat
-			float weld = -1.0f;						  ///< --weld distance, negative for no welding
-			bool weldMeshes = false;				  ///< --weld-meshes: weld across meshes too
-			bool optimize = false;					  ///< --optimize
-			bool simplify = false;					  ///< --simplify was given
-			model::SimplifyOptions simplifyOptions{}; ///< --simplify ratio[:error]
-			bool optimizeMeshes = false;			  ///< --optimize-meshes
-			model::TextureExportOptions textures{};	  ///< --textures folder, --texture-format, --all-shaders
-			bool caseSensitive = false;				  ///< --case-sensitive
-			float slideTolerance = 0.01f;			  ///< --slide-tolerance
-			bool strict = false;					  ///< --strict: warnings about lost data are errors
-			bool lod = false;						  ///< --lod
-			bool pose = false;						  ///< --pose was given
-			float poseArmAngle = 0.0f;				  ///< --pose t|a[:degrees]: degrees the arms point below horizontal
-			bool help = false;						  ///< --help
-			bool version = false;					  ///< --version
+			std::vector<std::string> arguments{};					   ///< arguments of the command (files)
+			std::vector<std::string> basePaths{};					   ///< --base
+			std::vector<std::string> animations{};					   ///< --animation
+			std::string hitboxes{};									   ///< --hitboxes
+			std::string skin{};										   ///< --skin: write this skin's shaders into the model
+			std::vector<std::string> removeMeshes{};				   ///< --remove-mesh name (repeatable)
+			std::vector<std::pair<std::string, float>> torsoWeights{}; ///< --torso-weight bone=w (repeatable, in order)
+			std::string torsoParent{};								   ///< --torso-parent bone
+			bool mergeMeshes = false;								   ///< --merge-meshes
+			int mirror = -1;										   ///< --mirror x|y|z
+			std::string saveHitboxes{};								   ///< --save-hitboxes
+			bool hasFrames = false;									   ///< --frames was given
+			int firstFrame = 0, lastFrame = -1;						   ///< --frames first:last
+			float scale = 1.0f;										   ///< --scale
+			glm::quat rotation{1, 0, 0, 0};							   ///< --rotate, all of them in order
+			bool rotate = false;									   ///< --rotate was given
+			std::string forward{};									   ///< --forward
+			std::string up{};										   ///< --up
+			std::string right{};									   ///< --right
+			std::string normals{};									   ///< --normals smooth|seams|flat
+			float weld = -1.0f;										   ///< --weld distance, negative for no welding
+			bool weldMeshes = false;								   ///< --weld-meshes: weld across meshes too
+			bool optimize = false;									   ///< --optimize
+			bool simplify = false;									   ///< --simplify was given
+			model::SimplifyOptions simplifyOptions{};				   ///< --simplify ratio[:error]
+			bool optimizeMeshes = false;							   ///< --optimize-meshes
+			model::TextureExportOptions textures{};					   ///< --textures folder, --texture-format, --all-shaders
+			bool caseSensitive = false;								   ///< --case-sensitive
+			float slideTolerance = 0.01f;							   ///< --slide-tolerance
+			bool strict = false;									   ///< --strict: warnings about lost data are errors
+			bool lod = false;										   ///< --lod
+			bool pose = false;										   ///< --pose was given
+			float poseArmAngle = 0.0f;								   ///< --pose t|a[:degrees]: degrees the arms point below horizontal
+			bool help = false;										   ///< --help
+			bool version = false;									   ///< --version
 		};
 
 		int parseInt(const std::string &text, const std::string &option)
@@ -139,6 +142,25 @@ namespace mt::cli {
 				else if (arg == "--remove-mesh")
 				{
 					options.removeMeshes.push_back(value());
+				}
+				else if (arg == "--torso-weight")
+				{
+					const std::string text = value();
+					const size_t equals = text.rfind('=');
+					if (equals == std::string::npos || equals == 0)
+					{
+						throw UsageError("Invalid torso weight, expected bone=weight (like mp40_*=0.5): " + text);
+					}
+					const float weight = parseFloat(text.substr(equals + 1), arg);
+					if (!(weight >= 0.0f && weight <= 1.0f))
+					{
+						throw UsageError("A torso weight must be 0..1: " + text);
+					}
+					options.torsoWeights.emplace_back(text.substr(0, equals), weight);
+				}
+				else if (arg == "--torso-parent")
+				{
+					options.torsoParent = value();
 				}
 				else if (arg == "--merge-meshes")
 				{
@@ -696,7 +718,20 @@ namespace mt::cli {
 					const auto parent = joint.parentId >= 0 && joint.parentId < int(skeletal->joints.size())
 											? skeletal->joints[joint.parentId].name
 											: std::string("-");
-					out << "  " << i << ": " << joint.name << "  parent " << parent << (joint.asTag ? ", tag" : "") << "\n";
+					out << "  " << i << ": " << joint.name << "  parent " << parent;
+					if (joint.parentId >= 0 && joint.parentId < int(skeletal->joints.size()))
+					{
+						// What MDX / MDS store as the bone's distance to its parent: the first frame's (or the bind pose's)
+						const auto &up = skeletal->joints[size_t(joint.parentId)];
+						const glm::vec3 a = joint.frames.empty() ? joint.location : joint.frames[0].location;
+						const glm::vec3 b = up.frames.empty() ? up.location : up.frames[0].location;
+						out << ", distance " << std::round(glm::distance(a, b) * 1000.0f) / 1000.0f;
+					}
+					if (joint.torsoWeight != 0.0f)
+					{
+						out << ", torso weight " << joint.torsoWeight;
+					}
+					out << (int(i) == skeletal->torsoParent ? ", torso parent" : "") << (joint.asTag ? ", tag" : "") << "\n";
 				}
 				out << "Tags: " << skeletal->tags.size() << "\n";
 				for (const auto &tag : skeletal->tags)
@@ -768,6 +803,31 @@ namespace mt::cli {
 				}
 				model.firstExportFrame = options.firstFrame;
 				model.lastExportFrame = options.lastFrame;
+			}
+
+			// Torso settings: the defaults and the file's, then these in order
+			if (!options.torsoWeights.empty() || !options.torsoParent.empty())
+			{
+				auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(&model);
+				if (!skeletal)
+				{
+					throw mt_ex("--torso-weight and --torso-parent need a skeletal model");
+				}
+				for (const auto &[pattern, weight] : options.torsoWeights)
+				{
+					const size_t bones = model::et::setTorsoWeight(*skeletal, pattern, weight);
+					out << "Torso weight " << weight << " for " << bones << (bones == 1 ? " bone" : " bones") << " (" << pattern << ")\n";
+				}
+				if (!options.torsoParent.empty())
+				{
+					model::et::setTorsoParent(*skeletal, options.torsoParent);
+					out << "Torso parent " << skeletal->joints[size_t(skeletal->torsoParent)].name << "\n";
+				}
+				const auto problems = model::et::checkTorso(*skeletal);
+				if (!problems.empty())
+				{
+					throw mt_ex(problems.front());
+				}
 			}
 
 			// The axes first, so a pose sees the model upright
@@ -1077,6 +1137,11 @@ namespace mt::cli {
 			   "  --rotate x:d,y:d,z:d  convert: turn the model around the X, Y and Z axes by degrees, in the given\n"
 			   "                        order (repeatable, after --forward / --up), like --rotate z:90\n"
 			   "  --remove-mesh name    convert: remove a mesh (repeatable)\n"
+			   "  --torso-weight b=w    convert: torso weight 0..1 of the bones b (a name or a pattern with * and ?, like\n"
+			   "                        mp40_*=0.5; repeatable, later ones win). MDX / MDS: the bone takes that much of its\n"
+			   "                        rotation from the torso animation. Biped bones get ET's weights, glTF joints\n"
+			   "                        can carry \"torsoWeight\" in their extras (Blender: bone custom properties)\n"
+			   "  --torso-parent bone   convert: the bone the torso bones turn around (glTF extras: \"torsoParent\": true)\n"
 			   "  --merge-meshes        convert: merge the meshes that use the same material\n"
 			   "  --mirror x|y|z        convert: mirror the model (bones and tags too) on an axis\n"
 			   "  --slide-tolerance d   convert: MDX / MDS store a bone's distance to its parent once; a bone whose\n"
