@@ -244,6 +244,86 @@ namespace {
 			   + buffers.json() + "}";
 	}
 
+	/*!
+	 * ASCII FBX (Z-up) with the bones root and arm (at x = 1, bound with a skin) and three tag nodes on the arm:
+	 * tag_weapon an empty (Null) at x + 0.5 turned 90 degrees around z, tag_bone a LimbNode outside the skin and
+	 * tag_moving an empty moving up on the arm. The arm turns from 0 to 90 degrees around z in one second; its default
+	 * pose (Lcl Rotation) is turned 45 degrees, away from the skin's bind pose.
+	 */
+	std::string skinnedTagsFbx()
+	{
+		const std::string second = "46186158000";
+		auto model = [](int id, const std::string &name, const std::string &type, const std::string &properties) {
+			return "\tModel: " + std::to_string(id) + ", \"Model::" + name + "\", \"" + type
+				   + "\" {\n\t\tVersion: 232\n\t\tProperties70:  {\n" + properties + "\t\t}\n\t}\n";
+		};
+		auto vector = [](const std::string &name, double x, double y, double z) {
+			return "\t\t\tP: \"" + name + "\", \"" + (name == "Lcl Translation" ? "Lcl Translation" : "Lcl Rotation") + "\", \"\", \"A\","
+				   + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + "\n";
+		};
+		auto curve = [&](int id, double from, double to) {
+			return "\tAnimationCurve: " + std::to_string(id) + ", \"AnimCurve::\", \"\" {\n\t\tDefault: " + std::to_string(from)
+				   + "\n\t\tKeyVer: 4008\n\t\tKeyTime: *2 {\n\t\t\ta: 0," + second
+				   + "\n\t\t}\n\t\tKeyValueFloat: *2 {\n\t\t\ta: " + std::to_string(from) + "," + std::to_string(to)
+				   + "\n\t\t}\n\t\tKeyAttrFlags: *1 {\n\t\t\ta: 24840\n\t\t}\n\t\tKeyAttrDataFloat: *4 {\n\t\t\ta: 0,0,255790911,0\n\t\t}\n"
+					 "\t\tKeyAttrRefCount: *1 {\n\t\t\ta: 2\n\t\t}\n\t}\n";
+		};
+		auto curveNode = [](int id, const std::string &name, double x, double y, double z) {
+			return "\tAnimationCurveNode: " + std::to_string(id) + ", \"AnimCurveNode::" + name
+				   + "\", \"\" {\n\t\tProperties70:  {\n\t\t\tP: \"d|X\", \"Number\", \"\", \"A\"," + std::to_string(x)
+				   + "\n\t\t\tP: \"d|Y\", \"Number\", \"\", \"A\"," + std::to_string(y) + "\n\t\t\tP: \"d|Z\", \"Number\", \"\", \"A\","
+				   + std::to_string(z) + "\n\t\t}\n\t}\n";
+		};
+		auto cluster
+			= [](int id, const std::string &indexes, const std::string &weights, const std::string &transform, const std::string &link) {
+				  return "\tDeformer: " + std::to_string(id)
+						 + ", \"SubDeformer::\", \"Cluster\" {\n\t\tVersion: 100\n\t\tIndexes: *2 {\n\t\t\ta: " + indexes
+						 + "\n\t\t}\n\t\tWeights: *2 {\n\t\t\ta: " + weights + "\n\t\t}\n\t\tTransform: *16 {\n\t\t\ta: " + transform
+						 + "\n\t\t}\n\t\tTransformLink: *16 {\n\t\t\ta: " + link + "\n\t\t}\n\t}\n";
+			  };
+
+		std::string text = "; FBX 7.4.0 project file\n"
+						   "FBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\n"
+						   "GlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n"
+						   "\t\tP: \"UpAxis\", \"int\", \"Integer\", \"\",2\n\t\tP: \"UpAxisSign\", \"int\", \"Integer\", \"\",1\n"
+						   "\t\tP: \"FrontAxis\", \"int\", \"Integer\", \"\",1\n\t\tP: \"FrontAxisSign\", \"int\", \"Integer\", \"\",-1\n"
+						   "\t\tP: \"CoordAxis\", \"int\", \"Integer\", \"\",0\n\t\tP: \"CoordAxisSign\", \"int\", \"Integer\", \"\",1\n"
+						   "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n\t\tP: \"TimeMode\", \"enum\", \"\", \"\",11\n"
+						   "\t}\n}\n\nObjects:  {\n";
+		// Triangle: vertex 0 on the root, 1 on the arm, 2 on both
+		text += "\tGeometry: 100, \"Geometry::body\", \"Mesh\" {\n\t\tVertices: *9 {\n\t\t\ta: 0,0,0,2,0,0,1,1,0\n\t\t}\n"
+				"\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t\tGeometryVersion: 124\n\t}\n";
+		text += model(101, "body", "Mesh", "");
+		text += "\tNodeAttribute: 110, \"NodeAttribute::\", \"LimbNode\" {\n\t\tTypeFlags: \"Skeleton\"\n\t}\n";
+		text += "\tNodeAttribute: 111, \"NodeAttribute::\", \"LimbNode\" {\n\t\tTypeFlags: \"Skeleton\"\n\t}\n";
+		text += "\tNodeAttribute: 112, \"NodeAttribute::\", \"LimbNode\" {\n\t\tTypeFlags: \"Skeleton\"\n\t}\n";
+		text += "\tNodeAttribute: 113, \"NodeAttribute::\", \"Null\" {\n\t\tTypeFlags: \"Null\"\n\t}\n";
+		text += "\tNodeAttribute: 114, \"NodeAttribute::\", \"Null\" {\n\t\tTypeFlags: \"Null\"\n\t}\n";
+		text += model(120, "root", "LimbNode", "");
+		text += model(121, "arm", "LimbNode", vector("Lcl Translation", 1, 0, 0) + vector("Lcl Rotation", 0, 0, 45));
+		text += model(122, "tag_bone", "LimbNode", vector("Lcl Translation", 0, 1, 0));
+		text += model(123, "tag_weapon", "Null", vector("Lcl Translation", 0.5, 0, 0) + vector("Lcl Rotation", 0, 0, 90));
+		text += model(124, "tag_moving", "Null", vector("Lcl Translation", 0, 0, 1));
+		text += "\tDeformer: 130, \"Deformer::\", \"Skin\" {\n\t\tVersion: 101\n\t}\n";
+		const std::string identity = "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1";
+		text += cluster(131, "0,2", "1,0.5", identity, identity);
+		text += cluster(132, "1,2", "1,0.5", "1,0,0,0,0,1,0,0,0,0,1,0,-1,0,0,1", "1,0,0,0,0,1,0,0,0,0,1,0,1,0,0,1");
+		text += "\tAnimationStack: 140, \"AnimStack::bend\", \"\" {\n\t\tProperties70:  {\n"
+				"\t\t\tP: \"LocalStart\", \"KTime\", \"Time\", \"\",0\n\t\t\tP: \"LocalStop\", \"KTime\", \"Time\", \"\","
+				+ second + "\n\t\t}\n\t}\n";
+		text += "\tAnimationLayer: 141, \"AnimLayer::BaseLayer\", \"\" {\n\t}\n";
+		text += curveNode(142, "R", 0, 0, 0) + curve(143, 0, 90);
+		text += curveNode(144, "T", 0, 0, 1) + curve(145, 1, 2);
+		text += "}\n\nConnections:  {\n"
+				"\tC: \"OO\",101,0\n\tC: \"OO\",100,101\n\tC: \"OO\",120,0\n\tC: \"OO\",121,120\n\tC: \"OO\",122,121\n"
+				"\tC: \"OO\",123,121\n\tC: \"OO\",124,121\n\tC: \"OO\",110,120\n\tC: \"OO\",111,121\n\tC: \"OO\",112,122\n"
+				"\tC: \"OO\",113,123\n\tC: \"OO\",114,124\n\tC: \"OO\",130,100\n\tC: \"OO\",131,130\n\tC: \"OO\",132,130\n"
+				"\tC: \"OO\",120,131\n\tC: \"OO\",121,132\n\tC: \"OO\",141,140\n\tC: \"OO\",142,141\n\tC: \"OO\",144,141\n"
+				"\tC: \"OP\",142,121, \"Lcl Rotation\"\n\tC: \"OP\",143,142, \"d|Z\"\n"
+				"\tC: \"OP\",144,124, \"Lcl Translation\"\n\tC: \"OP\",145,144, \"d|Z\"\n}\n";
+		return text;
+	}
+
 	std::vector<byte> glb(const std::string &json, const std::vector<byte> &bin)
 	{
 		std::string paddedJson = json;
@@ -421,6 +501,48 @@ TEST(ImportFBXTest, skinnedMatchesIQM)
 		}
 	}
 	ASSERT_LT(spread / count, 0.05);
+}
+
+TEST(ImportFBXTest, emptyTagBecomesBoneTag)
+{
+	auto model = load<skeletal::SkeletalModel>(textFile("tags.fbx", skinnedTagsFbx()));
+	ASSERT_TRUE(model);
+
+	auto jointIndex = [&](const std::string &name) {
+		for (size_t i = 0; i < model->joints.size(); i++)
+		{
+			if (model->joints[i].name == name)
+			{
+				return int(i);
+			}
+		}
+		return -1;
+	};
+
+	ASSERT_EQ(model->numFrames(), 25);
+	ASSERT_EQ(jointIndex("tag_weapon"), -1);
+	ASSERT_EQ(model->tags.size(), 1);
+	const auto &tag = model->tags[0];
+	EXPECT_EQ(tag.name, "tag_weapon");
+	ASSERT_EQ(tag.parentBone, jointIndex("arm"));
+	// Its place on the arm, not on the arm of the default pose (which is turned 45 degrees from the bind pose)
+	expectVec(tag.location, {0.5f, 0, 0}, 1e-3f);
+	EXPECT_GT(std::abs(glm::dot(tag.rotation, glm::angleAxis(glm::radians(90.0f), glm::vec3{0, 0, 1}))), 0.9999f);
+
+	// A LimbNode named tag_ stays a joint used as a tag, and so does an empty that moves on its bone
+	ASSERT_GE(jointIndex("tag_bone"), 0);
+	EXPECT_TRUE(model->joints[size_t(jointIndex("tag_bone"))].asTag);
+	ASSERT_GE(jointIndex("tag_moving"), 0);
+	EXPECT_TRUE(model->joints[size_t(jointIndex("tag_moving"))].asTag);
+
+	// The tag follows the arm: turned 90 degrees around z at the end, the tag is at (1, 0.5, 0)
+	PoseOptions options;
+	options.frame = 24;
+	options.nextFrame = 24;
+	const auto posed = poseModel(*model, options);
+	auto found = std::find_if(posed.tags.begin(), posed.tags.end(), [](const PosedTag &t) { return t.name == "tag_weapon"; });
+	ASSERT_NE(found, posed.tags.end());
+	expectVec(found->point.location, {1, 0.5f, 0}, 1e-3f);
 }
 
 TEST(ImportFBXTest, errors)

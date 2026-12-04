@@ -25,7 +25,7 @@ It comes as a desktop application (`ModelTool`) and a command line tool (`mt`) b
 | MD5 (`.md5mesh`, `.md5anim`) | yes  | yes   |                                                                                            |
 | IQM                          | yes  |       |                                                                                            |
 | MS3D (MilkShape 3D)          | yes  | yes   | Mesh and animation, tags as tag bones, up to 4 weights per vertex                                                                         |
-| FBX, OBJ                     | yes  |       | Through ufbx                                                                               |
+| FBX, OBJ                     | yes  |       | Through ufbx. Nodes named `tag_*` are tags: an empty (Null) parented to a bone becomes a tag on its bone, a `tag_*` bone a bone used as a tag |
 | glTF, GLB                    | yes  | yes   | Read through tinygltf (meters to game units), with embedded images and colors, meshopt compression (`EXT_` / `KHR_meshopt_compression`), `KHR_mesh_quantization` and `KHR_texture_transform` (base color); written in meters with the attached models, skins, animations, textures. Draco is not read. Nodes named `tag_*` are tags: one outside the skin (a Blender empty parented to a bone) becomes a tag on its bone, a `tag_*` bone a bone used as a tag |
 | STL                          |      | yes   | Binary or text                                                                             |
 | `.aninc`                     | yes  | yes   | Animation sequences (ET animation scripts)                                                 |

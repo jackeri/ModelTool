@@ -15,6 +15,24 @@ namespace mt::model::import {
 		return name.size() >= 4 && std::equal(name.begin(), name.begin() + 4, "tag_", [](char a, char b) { return std::tolower(a) == b; });
 	}
 
+	void placeBoneTags(Scene &scene, const std::vector<glm::mat4> &rest)
+	{
+		if (rest.size() != scene.nodes.size())
+		{
+			throw mt_ex("The rest pose does not have every node");
+		}
+
+		for (size_t i = 0; i < scene.nodes.size(); i++)
+		{
+			Node &node = scene.nodes[i];
+			if (node.boneTag && node.parent >= 0 && node.parent < int(i))
+			{
+				const auto parent = size_t(node.parent);
+				node.bind = scene.nodes[parent].bind * glm::inverse(rest[parent]) * rest[i];
+			}
+		}
+	}
+
 	namespace {
 		/*! Applies the scene's axis and unit conversion */
 		struct Conversion {

@@ -78,6 +78,14 @@ namespace mt::model::import {
 	Model *toModel(Scene &&scene);
 
 	/**
+	 * Put the bone tag nodes (Node::boneTag) on their parent's bind pose with the place they have on the parent in the
+	 * file's default pose. Bones take their bind from the skin and other nodes from the default pose, which can differ.
+	 * @param scene scene to change, parents before children
+	 * @param rest world transform of every node in the file's default pose
+	 */
+	void placeBoneTags(Scene &scene, const std::vector<glm::mat4> &rest);
+
+	/**
 	 * @return true if the node name marks a tag ("tag_" prefix, case insensitive)
 	 */
 	bool isTagName(const std::string &name);

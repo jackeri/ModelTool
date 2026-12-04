@@ -615,6 +615,12 @@ namespace mt::model {
 					target.nodes.push_back(joint);
 				}
 
+				std::vector<glm::mat4> rest;
+				for (const auto &joint : target.nodes)
+				{
+					rest.push_back(joint.bind);
+				}
+
 				// Skinned bones bind at the inverse of their inverse bind matrix. The matrices are in the space of the
 				// skinned mesh's node (joint * inverse bind gives the mesh node's place at rest), and the vertices are
 				// placed with that node's world matrix, so the binds get it too
@@ -654,6 +660,8 @@ namespace mt::model {
 						target.nodes[found->second].bind = meshWorld * glm::inverse(inverseBind);
 					}
 				}
+
+				import::placeBoneTags(target, rest);
 			}
 
 			template<typename T>
