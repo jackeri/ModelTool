@@ -73,6 +73,40 @@ namespace mt::model::import {
 			}
 		}
 
+		/**
+		 * Does a bone keep its place and rotation on its parent bone in every frame? A bone tag is fixed to its bone, so
+		 * only such a bone becomes one without losing its own animation.
+		 */
+		bool fixedOnParent(const skeletal::SkeletalModel &model, int index)
+		{
+			constexpr float DISTANCE_TOLERANCE = 0.01f; // game units
+			constexpr float ROTATION_TOLERANCE = 1e-5f; // 1 - |dot| of the quaternions, about 0.5 degrees
+
+			const auto &joint = model.joints.at(size_t(index));
+			if (joint.parentId < 0)
+			{
+				return false;
+			}
+
+			const auto &parent = model.joints.at(size_t(joint.parentId));
+			auto local = [](const Point &bone, const Point &parentBone) {
+				const glm::quat inverse = glm::inverse(parentBone.rotation);
+				return Point{inverse * (bone.location - parentBone.location), glm::normalize(inverse * bone.rotation)};
+			};
+
+			const Point rest = local(joint, parent);
+			for (size_t frame = 0; frame < joint.frames.size() && frame < parent.frames.size(); frame++)
+			{
+				const Point posed = local(joint.frames[frame], parent.frames[frame]);
+				if (glm::distance(posed.location, rest.location) > DISTANCE_TOLERANCE
+					|| 1.0f - std::abs(glm::dot(posed.rotation, rest.rotation)) > ROTATION_TOLERANCE)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
 		Model *toSkeletal(Scene &scene, const Conversion &convert)
 		{
 			auto model = std::make_unique<skeletal::SkeletalModel>();
@@ -184,6 +218,15 @@ namespace mt::model::import {
 				if (scene.nodes[i].torsoParent)
 				{
 					model->torsoParent = int(i);
+				}
+			}
+
+			// Tags that are no bones in the file become bone tags, last first so the indices still match the nodes
+			for (int i = std::min(int(scene.nodes.size()), int(model->joints.size())) - 1; i >= 0; i--)
+			{
+				if (scene.nodes[size_t(i)].boneTag && fixedOnParent(*model, i))
+				{
+					skeletal::bakeTag(*model, i);
 				}
 			}
 

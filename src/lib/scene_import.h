@@ -17,6 +17,9 @@ namespace mt::model::import {
 		std::vector<glm::mat4> frames{}; ///< world transform per frame
 		float torsoWeight = -1.0f;		 ///< torso weight from the file (glTF extras), -1 when not given
 		bool torsoParent = false;		 ///< the file marks this bone as the torso parent
+		/// a tag that is no bone in the file (glTF: a node outside every skin, without a mesh, like a Blender empty
+		/// parented to a bone). Skinned scenes make it a bone tag when it keeps its place on the parent bone in every frame
+		bool boneTag = false;
 	};
 
 	/*! Bone influence of a vertex */

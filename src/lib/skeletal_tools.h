@@ -59,6 +59,14 @@ namespace mt::model::skeletal {
 	int bakeTags(SkeletalModel &model);
 
 	/**
+	 * Turn one bone that is used as a tag into a bone tag (see bakeTags); the bones after it move down one index
+	 * @param model model to change
+	 * @param index bone index
+	 * @return true if the bone was baked, false if it is not a tag bone or can not be a tag
+	 */
+	bool bakeTag(SkeletalModel &model, int index);
+
+	/**
 	 * Reorder the bones. Every bone index in the model (parents, weights, tags, hitboxes, torso parent) is remapped.
 	 * @param model model to change
 	 * @param order order[new index] = old index, a permutation of all bones where parents come before children

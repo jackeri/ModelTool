@@ -535,6 +535,7 @@ namespace mt::model {
 			void collectJoints()
 			{
 				std::vector<bool> used(gltf.nodes_count, false);
+				std::vector<bool> skinJoint(gltf.nodes_count, false);
 				auto markWithParents = [&](int node) {
 					for (int current = node; current >= 0; current = parents[current])
 					{
@@ -570,6 +571,7 @@ namespace mt::model {
 								throw mt_ex("Invalid skin joint: " + std::to_string(joint));
 							}
 							markWithParents(joint);
+							skinJoint[size_t(joint)] = true;
 						}
 					}
 					else if (source.mesh >= 0)
@@ -606,6 +608,8 @@ namespace mt::model {
 					nodeIndex[node] = int(target.nodes.size());
 					if (import::isTagName(joint.name))
 					{
+						// A tag node that is no skin joint (a Blender empty parented to a bone) is no bone in the file
+						joint.boneTag = !skinJoint[size_t(node)] && gltf.nodes[node].mesh < 0;
 						target.tags.push_back(int(target.nodes.size()));
 					}
 					target.nodes.push_back(joint);

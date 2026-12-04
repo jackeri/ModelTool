@@ -232,33 +232,44 @@ namespace mt::model::skeletal {
 		model.torsoParent = map(model.torsoParent);
 	}
 
+	bool bakeTag(SkeletalModel &model, int index)
+	{
+		if (index < 0 || index >= int(model.joints.size()))
+		{
+			return false;
+		}
+
+		const Joint &joint = model.joints[size_t(index)];
+		if (!joint.asTag || joint.parentId < 0 || !canBeTag(model, index) || model.torsoParent == index)
+		{
+			return false;
+		}
+
+		BoneTag tag = boneTagFromJoint(model, index);
+
+		std::vector<int> remap(model.joints.size());
+		for (int i = 0; i < int(remap.size()); i++)
+		{
+			remap[i] = i < index ? i : (i == index ? -1 : i - 1);
+		}
+
+		model.joints.erase(model.joints.begin() + index);
+		remapJointIndices(model, remap);
+		tag.parentBone = remap[tag.parentBone];
+		model.tags.push_back(tag);
+		return true;
+	}
+
 	int bakeTags(SkeletalModel &model)
 	{
 		int baked = 0;
-
 		for (int index = int(model.joints.size()) - 1; index >= 0; index--)
 		{
-			const Joint &joint = model.joints[index];
-			if (!joint.asTag || joint.parentId < 0 || !canBeTag(model, index) || model.torsoParent == index)
+			if (bakeTag(model, index))
 			{
-				continue;
+				baked++;
 			}
-
-			BoneTag tag = boneTagFromJoint(model, index);
-
-			std::vector<int> remap(model.joints.size());
-			for (int i = 0; i < int(remap.size()); i++)
-			{
-				remap[i] = i < index ? i : (i == index ? -1 : i - 1);
-			}
-
-			model.joints.erase(model.joints.begin() + index);
-			remapJointIndices(model, remap);
-			tag.parentBone = remap[tag.parentBone];
-			model.tags.push_back(tag);
-			baked++;
 		}
-
 		return baked;
 	}
 

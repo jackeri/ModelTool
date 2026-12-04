@@ -1,6 +1,7 @@
 #include "gtest/gtest.h"
 #include "model_ufbx.h"
 #include "model_gltf.h"
+#include "model_gltf_write.h"
 #include "measure.h"
 #include "scene_import.h"
 #include "skeletal_model.h"
@@ -206,6 +207,41 @@ namespace {
 			   + "\"animations\": [{\"name\": \"bend\", \"samplers\": [{\"input\": " + std::to_string(times)
 			   + ", \"output\": " + std::to_string(rotations)
 			   + "}], \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 1, \"path\": \"rotation\"}}]}]," + buffers.json() + "}";
+	}
+
+	/*!
+	 * The two bones of skinnedGltf with three tag nodes on the arm: tag_weapon is an empty (no skin joint, turned 90
+	 * degrees around y), tag_bone a bone of the skin and tag_moving an empty with its own animation
+	 */
+	std::string skinnedTagsGltf()
+	{
+		GltfBuffers buffers;
+		int positions = buffers.floats({0, 0, 0, 2, 0, 0, 1, 1, 0}, "VEC3", 3);
+		int joints = buffers.bytes({0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}, "VEC4", 4);
+		int weights = buffers.floats({1, 0, 0, 0, 1, 0, 0, 0, 0.5f, 0.5f, 0, 0}, "VEC4", 4);
+		int indices = buffers.indices({0, 1, 2});
+		// Column major inverse bind matrices: identity, translate(-1, 0, 0) and translate(-1, -1, 0)
+		int inverseBind = buffers.floats({1, 0, 0, 0, 0,  1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0,  1,  0, 0,
+										  0, 0, 1, 0, -1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1},
+										 "MAT4", 16);
+		int times = buffers.floats({0, 1}, "SCALAR", 1);
+		int rotations = buffers.floats({0, 0, 0, 1, 0, 0.70710678f, 0, 0.70710678f}, "VEC4", 4);
+		int moves = buffers.floats({0, 0, 1, 0, 0, 2}, "VEC3", 3);
+
+		return "{\"asset\": {\"version\": \"2.0\"}, \"scene\": 0, \"scenes\": [{\"nodes\": [0, 2]}],"
+			   "\"nodes\": [{\"name\": \"root\", \"children\": [1]}, {\"name\": \"arm\", \"translation\": [1, 0, 0], \"children\": [3, "
+			   "4, 5]}, {\"name\": \"body\", \"mesh\": 0, \"skin\": 0},"
+			   "{\"name\": \"tag_weapon\", \"translation\": [0.5, 0, 0], \"rotation\": [0, 0.70710678, 0, 0.70710678]},"
+			   "{\"name\": \"tag_bone\", \"translation\": [0, 1, 0]}, {\"name\": \"tag_moving\", \"translation\": [0, 0, 1]}],"
+			   "\"skins\": [{\"joints\": [0, 1, 4], \"inverseBindMatrices\": "
+			   + std::to_string(inverseBind) + "}]," + "\"meshes\": [{\"name\": \"body\", \"primitives\": [{\"attributes\": {\"POSITION\": "
+			   + std::to_string(positions) + ", \"JOINTS_0\": " + std::to_string(joints) + ", \"WEIGHTS_0\": " + std::to_string(weights)
+			   + "}, \"indices\": " + std::to_string(indices) + "}]}],"
+			   + "\"animations\": [{\"name\": \"bend\", \"samplers\": [{\"input\": " + std::to_string(times) + ", \"output\": "
+			   + std::to_string(rotations) + "}, {\"input\": " + std::to_string(times) + ", \"output\": " + std::to_string(moves)
+			   + "}], \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 1, \"path\": \"rotation\"}}, {\"sampler\": 1, "
+				 "\"target\": {\"node\": 5, \"path\": \"translation\"}}]}],"
+			   + buffers.json() + "}";
 	}
 
 	std::vector<byte> glb(const std::string &json, const std::vector<byte> &bin)
@@ -494,6 +530,73 @@ TEST(ImportGLTFTest, skinned)
 	expectVec(skeletal::posedVertex(*model, mesh, mesh.vertices[1], 24), glm::vec3{1, 1, 0} * UNITS_PER_METER, 1e-3f);
 	// The root bound vertex does not move
 	expectVec(skeletal::posedVertex(*model, mesh, mesh.vertices[0], 24), {0, 0, 0});
+}
+
+TEST(ImportGLTFTest, emptyTagBecomesBoneTag)
+{
+	auto model = load<skeletal::SkeletalModel>(textFile("tags.gltf", skinnedTagsGltf()));
+	ASSERT_TRUE(model);
+
+	auto jointIndex = [&](const skeletal::SkeletalModel &m, const std::string &name) {
+		for (size_t i = 0; i < m.joints.size(); i++)
+		{
+			if (m.joints[i].name == name)
+			{
+				return int(i);
+			}
+		}
+		return -1;
+	};
+
+	// The empty is a bone tag on the arm, no joint
+	ASSERT_EQ(jointIndex(*model, "tag_weapon"), -1);
+	ASSERT_EQ(model->tags.size(), 1);
+	const auto &tag = model->tags[0];
+	EXPECT_EQ(tag.name, "tag_weapon");
+	ASSERT_EQ(tag.parentBone, jointIndex(*model, "arm"));
+	expectVec(tag.location, glm::vec3{0.5f, 0, 0} * UNITS_PER_METER, 1e-3f);
+	// 90 degrees around the glTF y axis is 90 degrees around z in Z-up
+	EXPECT_GT(std::abs(glm::dot(tag.rotation, glm::angleAxis(glm::radians(90.0f), glm::vec3{0, 0, 1}))), 0.9999f);
+
+	// A tag_ bone of the skin stays a joint used as a tag, and so does an empty that moves on its bone
+	ASSERT_GE(jointIndex(*model, "tag_bone"), 0);
+	EXPECT_TRUE(model->joints[size_t(jointIndex(*model, "tag_bone"))].asTag);
+	ASSERT_GE(jointIndex(*model, "tag_moving"), 0);
+	EXPECT_TRUE(model->joints[size_t(jointIndex(*model, "tag_moving"))].asTag);
+	ASSERT_EQ(model->joints.size(), 4);
+
+	// Baking turns the tag bones into bone tags on the arm, the way they were handled before
+	{
+		auto baked = *model;
+		EXPECT_EQ(skeletal::bakeTags(baked), 2);
+		ASSERT_EQ(baked.joints.size(), 2);
+		ASSERT_EQ(baked.tags.size(), 3);
+		auto bakedTag = std::find_if(baked.tags.begin(), baked.tags.end(), [](const skeletal::BoneTag &t) { return t.name == "tag_bone"; });
+		ASSERT_NE(bakedTag, baked.tags.end());
+		EXPECT_EQ(bakedTag->parentBone, jointIndex(baked, "arm"));
+		expectVec(bakedTag->location, glm::vec3{0, 0, 1} * UNITS_PER_METER, 1e-3f);
+	}
+
+	// The tag follows the arm: turned 90 degrees around z at the end, the tag is at (1, 0.5, 0)
+	PoseOptions options;
+	options.frame = 24;
+	options.nextFrame = 24;
+	const auto posed = poseModel(*model, options);
+	auto found = std::find_if(posed.tags.begin(), posed.tags.end(), [](const PosedTag &t) { return t.name == "tag_weapon"; });
+	ASSERT_NE(found, posed.tags.end());
+	expectVec(found->point.location, glm::vec3{1, 0.5f, 0} * UNITS_PER_METER, 1e-2f);
+
+	// The glTF writer puts bone tags on nodes outside the skin, so they come back as bone tags
+	GltfPart part;
+	part.model = model.get();
+	part.name = "tags";
+	auto again = load<skeletal::SkeletalModel>(memoryFile("tags.glb", encodeGLTF({part}, GltfOptions{})));
+	ASSERT_TRUE(again);
+	ASSERT_EQ(jointIndex(*again, "tag_weapon"), -1);
+	ASSERT_EQ(again->tags.size(), 1);
+	EXPECT_EQ(again->tags[0].parentBone, jointIndex(*again, "arm"));
+	expectVec(again->tags[0].location, tag.location, 1e-2f);
+	EXPECT_GT(std::abs(glm::dot(again->tags[0].rotation, tag.rotation)), 0.9999f);
 }
 
 TEST(ImportGLTFTest, binary)
