@@ -383,7 +383,7 @@ namespace mt {
 		}
 
 		ImGui::Text("Hitboxes: %zu", hitboxes.size());
-		if (ImGui::Button(ICON_FA_PLUS " Add"))
+		if (ui::undoable(ImGui::Button(ICON_FA_PLUS " Add"), "Add hitbox"))
 		{
 			Hitbox hitbox(10);
 			hitbox.name = "hitbox " + std::to_string(hitboxes.size() + 1);
@@ -393,7 +393,7 @@ namespace mt {
 		}
 		ImGui::SameLine();
 		ImGui::BeginDisabled(selected < 0);
-		if (ImGui::Button(ICON_FA_CLONE " Duplicate"))
+		if (ui::undoable(ImGui::Button(ICON_FA_CLONE " Duplicate"), "Duplicate hitbox"))
 		{
 			Hitbox copy = hitboxes[selected];
 			copy.name += " copy";
@@ -402,7 +402,7 @@ namespace mt {
 			state.view.editTarget = EditTarget::Hitbox;
 		}
 		ImGui::SameLine();
-		if (ImGui::Button(ICON_FA_TRASH " Delete"))
+		if (ui::undoable(ImGui::Button(ICON_FA_TRASH " Delete"), "Delete hitbox"))
 		{
 			hitboxes.erase(hitboxes.begin() + selected);
 			selected = std::min(selected, int(hitboxes.size()) - 1);
@@ -437,10 +437,11 @@ namespace mt {
 		ImGui::PushID(selected);
 		ImGui::SeparatorText("Hitbox");
 		ImGui::InputText("Name", &hitbox.name);
-		ui::boneCombo("Bone", model->joints, hitbox.parentJoint, true);
+		ui::undoable("Rename hitbox");
+		ui::undoable(ui::boneCombo("Bone", model->joints, hitbox.parentJoint, true), "Hitbox bone");
 
 		bool headshot = hitbox.modifiers.count("headshot") > 0;
-		if (ImGui::Checkbox("Head", &headshot))
+		if (ui::undoable(ImGui::Checkbox("Head", &headshot), "Hitbox head"))
 		{
 			if (headshot)
 			{
@@ -454,13 +455,14 @@ namespace mt {
 
 		int shape = int(hitbox.shape);
 		const char *shapes[] = {"Box", "Sphere", "Cylinder", "Capsule"};
-		if (ImGui::Combo("Shape", &shape, shapes, IM_ARRAYSIZE(shapes)))
+		if (ui::undoable(ImGui::Combo("Shape", &shape, shapes, IM_ARRAYSIZE(shapes)), "Hitbox shape"))
 		{
 			hitbox.setShape(HitboxShape(shape));
 		}
 
 		ImGui::DragFloat3("Location", glm::value_ptr(hitbox.location), 0.1f, 0, 0, "%.2f");
-		ui::editRotation("Rotation", hitbox.rotation);
+		ui::undoable("Move hitbox");
+		ui::undoable(ui::editRotation("Rotation", hitbox.rotation), "Rotate hitbox");
 
 		if (hitbox.shape == HitboxShape::Box)
 		{
@@ -469,7 +471,7 @@ namespace mt {
 			glm::vec3 center = (hitbox.max + hitbox.min) * 0.5f;
 			bool changed = ImGui::DragFloat3("Size", glm::value_ptr(size), 0.1f, 0.0f, FLT_MAX, "%.2f");
 			changed |= ImGui::DragFloat3("Center", glm::value_ptr(center), 0.1f, 0, 0, "%.2f");
-			if (changed)
+			if (ui::undoable(changed, "Hitbox size"))
 			{
 				size = glm::max(size, glm::vec3(0));
 				hitbox.min = center - size * 0.5f;
@@ -487,7 +489,7 @@ namespace mt {
 					ImGui::TextDisabled("The height includes the end caps");
 				}
 			}
-			if (changed)
+			if (ui::undoable(changed, "Hitbox size"))
 			{
 				hitbox.clampSize();
 			}

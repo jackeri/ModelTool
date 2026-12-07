@@ -5,6 +5,7 @@
 
 #include "model_propertypanel.h"
 #include "scene_panel.h"
+#include "timeline_panel.h"
 #include "imgui_view.h"
 #include "app_options.h"
 
@@ -72,5 +73,6 @@ namespace mt {
 		Ref<ImGuiView> view;							 ///< UI instance
 		Ref<ModelPropertyPanel> propertyPanel = nullptr; ///< Model property panels instance to be drawn
 		Ref<ScenePanel> scenePanel = nullptr;			 ///< 3d scene panel instance to be drawn
+		Ref<TimelinePanel> timelinePanel = nullptr;		 ///< timeline of skeletal models under the scene
 	};
 }

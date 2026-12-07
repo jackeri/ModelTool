@@ -15,6 +15,11 @@ namespace mt::model::import {
 		int parent = -1;				 ///< parent node, needs to come before this node
 		glm::mat4 bind{1.0f};			 ///< world transform in the bind pose
 		std::vector<glm::mat4> frames{}; ///< world transform per frame
+		float torsoWeight = -1.0f;		 ///< torso weight from the file (glTF extras), -1 when not given
+		bool torsoParent = false;		 ///< the file marks this bone as the torso parent
+		/// a tag that is no bone in the file (glTF: a node outside every skin, without a mesh, like a Blender empty
+		/// parented to a bone). Skinned scenes make it a bone tag when it keeps its place on the parent bone in every frame
+		bool boneTag = false;
 	};
 
 	/*! Bone influence of a vertex */
@@ -73,6 +78,14 @@ namespace mt::model::import {
 	Model *toModel(Scene &&scene);
 
 	/**
+	 * Put the bone tag nodes (Node::boneTag) on their parent's bind pose with the place they have on the parent in the
+	 * file's default pose. Bones take their bind from the skin and other nodes from the default pose, which can differ.
+	 * @param scene scene to change, parents before children
+	 * @param rest world transform of every node in the file's default pose
+	 */
+	void placeBoneTags(Scene &scene, const std::vector<glm::mat4> &rest);
+
+	/**
 	 * @return true if the node name marks a tag ("tag_" prefix, case insensitive)
 	 */
 	bool isTagName(const std::string &name);
@@ -81,4 +94,33 @@ namespace mt::model::import {
 	 * Default sampling rate for animations that do not define one
 	 */
 	const int DEFAULT_FPS = 24;
+
+	/**
+	 * Rate imported animations are sampled at: 0 (the default) samples glTF at DEFAULT_FPS and FBX at the file's rate
+	 */
+	int sampleRate();
+
+	/**
+	 * Set the rate imported animations are sampled at, 0 for the default
+	 * @throws mt::mt_exception for a negative rate
+	 */
+	void setSampleRate(int fps);
+
+	/*! Sets a sample rate and puts the previous one back when it goes */
+	class SampleRateScope {
+	  public:
+		explicit SampleRateScope(int fps) : previous(sampleRate())
+		{
+			setSampleRate(fps);
+		}
+		~SampleRateScope()
+		{
+			setSampleRate(previous);
+		}
+		SampleRateScope(const SampleRateScope &) = delete;
+		SampleRateScope &operator=(const SampleRateScope &) = delete;
+
+	  private:
+		int previous;
+	};
 }

@@ -1,6 +1,8 @@
 #include "et_armature.h"
 #include "skeletal_tools.h"
 
+#include <cctype>
+
 namespace mt::model::et {
 	using skeletal::BoneTag;
 	using skeletal::Joint;
@@ -72,6 +74,104 @@ namespace mt::model::et {
 				model.torsoParent = int(root - model.joints.begin());
 			}
 		}
+	}
+
+	bool matchesBoneName(const std::string &name, const std::string &pattern)
+	{
+		// Iterative glob: remember the last '*' and retry from there
+		size_t n = 0, p = 0, star = std::string::npos, mark = 0;
+		auto same
+			= [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
+		while (n < name.size())
+		{
+			if (p < pattern.size() && (pattern[p] == '?' || (pattern[p] != '*' && same(pattern[p], name[n]))))
+			{
+				n++;
+				p++;
+			}
+			else if (p < pattern.size() && pattern[p] == '*')
+			{
+				star = p++;
+				mark = n;
+			}
+			else if (star != std::string::npos)
+			{
+				p = star + 1;
+				n = ++mark;
+			}
+			else
+			{
+				return false;
+			}
+		}
+		while (p < pattern.size() && pattern[p] == '*')
+		{
+			p++;
+		}
+		return p == pattern.size();
+	}
+
+	size_t setTorsoWeight(SkeletalModel &model, const std::string &pattern, float weight)
+	{
+		if (!(weight >= 0.0f && weight <= 1.0f))
+		{
+			throw mt_ex("A torso weight must be 0..1: " + std::to_string(weight) + " for " + pattern);
+		}
+		size_t changed = 0;
+		for (auto &joint : model.joints)
+		{
+			if (matchesBoneName(joint.name, pattern))
+			{
+				joint.torsoWeight = weight;
+				changed++;
+			}
+		}
+		if (changed == 0)
+		{
+			throw mt_ex("No bone matches " + pattern);
+		}
+		return changed;
+	}
+
+	void setTorsoParent(SkeletalModel &model, const std::string &name)
+	{
+		for (size_t i = 0; i < model.joints.size(); i++)
+		{
+			if (equalsIgnoreCase(model.joints[i].name, name))
+			{
+				model.torsoParent = int(i);
+				return;
+			}
+		}
+		throw mt_ex("No bone " + name + " for the torso parent");
+	}
+
+	std::vector<std::string> checkTorso(const SkeletalModel &model)
+	{
+		std::vector<std::string> problems;
+		bool weights = false;
+		for (const auto &joint : model.joints)
+		{
+			if (!(joint.torsoWeight >= 0.0f && joint.torsoWeight <= 1.0f))
+			{
+				problems.push_back("Bone " + joint.name + " has a torso weight outside 0..1: " + std::to_string(joint.torsoWeight));
+			}
+			weights = weights || joint.torsoWeight > 0.0f;
+		}
+		if (model.torsoParent >= int(model.joints.size()) || model.torsoParent < -1)
+		{
+			problems.push_back("The torso parent is not a bone: " + std::to_string(model.torsoParent));
+		}
+		else if (model.torsoParent >= 0 && model.joints[size_t(model.torsoParent)].torsoWeight > 0.0f)
+		{
+			problems.push_back("The torso parent " + model.joints[size_t(model.torsoParent)].name
+							   + " has a torso weight itself; the game turns the torso bones around its place");
+		}
+		else if (model.torsoParent < 0 && weights)
+		{
+			problems.push_back("Bones have torso weights but there is no torso parent");
+		}
+		return problems;
 	}
 
 	void markTagBones(SkeletalModel &model)

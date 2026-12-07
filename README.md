@@ -25,8 +25,8 @@ It comes as a desktop application (`ModelTool`) and a command line tool (`mt`) b
 | MD5 (`.md5mesh`, `.md5anim`) | yes  | yes   |                                                                                            |
 | IQM                          | yes  |       |                                                                                            |
 | MS3D (MilkShape 3D)          | yes  | yes   | Mesh and animation, tags as tag bones, up to 4 weights per vertex                                                                         |
-| FBX, OBJ                     | yes  |       | Through ufbx                                                                               |
-| glTF, GLB                    | yes  | yes   | Read through tinygltf (meters to game units), with embedded images and colors, meshopt compression (`EXT_` / `KHR_meshopt_compression`), `KHR_mesh_quantization` and `KHR_texture_transform` (base color); written in meters with the attached models, skins, animations, textures. Draco is not read |
+| FBX, OBJ                     | yes  |       | Through ufbx. Nodes named `tag_*` are tags: an empty (Null) parented to a bone becomes a tag on its bone, a `tag_*` bone a bone used as a tag |
+| glTF, GLB                    | yes  | yes   | Read through tinygltf (meters to game units), with embedded images and colors, meshopt compression (`EXT_` / `KHR_meshopt_compression`), `KHR_mesh_quantization` and `KHR_texture_transform` (base color); written in meters with the attached models, skins, animations, textures. Draco is not read. Nodes named `tag_*` are tags: one outside the skin (a Blender empty parented to a bone) becomes a tag on its bone, a `tag_*` bone a bone used as a tag |
 | STL                          |      | yes   | Binary or text                                                                             |
 | `.aninc`                     | yes  | yes   | Animation sequences (ET animation scripts)                                                 |
 | `.tag`                       | yes  | yes   | Tags file                                                                                  |
@@ -81,6 +81,30 @@ Every binary loader checks the file against its size, so broken files give an er
 
 ### Editing
 
+- Undo and redo (Edit menu, Ctrl+Z / Ctrl+Shift+Z) of every change of the main model: a drag or a text edit is one step
+- Pose bones of skeletal models: click a bone in the Bones list, or its joint in the scene with the skeleton shown, and
+  rotate (R) or move (G) it with the gizmo in the shown frame; the bones under it follow. The toolbar chooses the frames
+  the change goes to (this frame, the played range or all frames; in each frame the bone turns the same in its own
+  space, like an animation layer) and the frames before and after that blend it in and out (Ease)
+- Timeline of skeletal models (next to the log): frame ruler with the sequences in lanes, the played range and the
+  shown frame; click or drag to show a frame, Shift+drag to select frames, click a sequence to select and play it,
+  Ctrl+wheel zooms. On the selected frames (else the shown frame): insert a copy of the frame, duplicate, delete,
+  reverse; copy the pose of a frame and paste it, mirror the pose left to right (Biped "L" / "R" names and other
+  left / right naming, the bones' axes matched from the most symmetric frame), both blended over the Ease frames. The
+  sequences and export frames follow inserted and deleted frames
+- Animate a model with bones and no frames (MD5 mesh, glTF / FBX without animations, ...): Start animation in the
+  timeline makes frames of the bind pose with a sequence and keys on the first and last frame; pose bones in the
+  gizmo's Key frame mode and the frames between the keys are interpolated (cubic, each bone in its parent's space).
+  Insert (+) adds any number of frames after the shown one
+- Key frames for baked animations: Find keys in the timeline finds per bone the key frames that give the frames back
+  within a rotation / location tolerance (every sequence starts and ends with keys, nothing is interpolated across
+  sequences); the keys show on the ruler (of the selected bone, else of all bones), with previous / next key, add and
+  remove key, interpolate the selection from the keys and clear keys. Keys are for editing: the formats store every
+  frame, so an export writes the interpolated frames
+- Inverse kinematics for posing: with IK on in the gizmo toolbar, moving (G) a hand or foot bends the arm or leg (two
+  bones, solved exactly; the elbow or knee keeps the side it bends to, the hand or foot keeps its rotation); longer
+  chains (Chain 3 to 6, like the head with the neck and spine) use FABRIK. Pin in the timeline holds the selected bone
+  where it is in the shown frame over the selected frames, the leg or arm bending to it (feet that slide), with ease
 - Model: name, transform (location, rotation, scale), export frame range
 - Meshes (rename, material, remove, flip normals, reverse winding, flip texture U / V), tags (add, remove, rename,
   move to another bone), bones (rename, use as tag, torso weight), animation
@@ -147,6 +171,7 @@ Every binary loader checks the file against its size, so broken files give an er
 | Ctrl+O                        | Open model (Cmd on macOS)                                      |
 | Ctrl+,                        | Settings                                                       |
 | Ctrl+Q                        | Quit                                                           |
+| Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y | Undo / redo a change of the model                              |
 | Space                         | Play / pause                                                   |
 | F                             | Frame the model                                                |
 | W / T / N / L                 | Wireframe / textures / interpolation / dynamic level of detail |
@@ -154,7 +179,7 @@ Every binary loader checks the file against its size, so broken files give an er
 | Alt+O / Alt+T / Alt+S / Alt+N | Grid / tags / skeleton / normals                               |
 | Alt+M                         | Measurements                                                   |
 | G / R / S                     | Move / rotate / scale gizmo                                    |
-| Escape                        | Deselect the tag or hitbox                                     |
+| Escape                        | Deselect the tag, hitbox or bone                               |
 | Shift+Escape                  | Show / hide the log                                            |
 
 ## Usage
@@ -209,16 +234,52 @@ mt [--base folder]... <command> [options]
                                  gets the head and accessories too, other formats the body)
   list [folder]                  list the model files in the base folders and pk3 files
 
-  --animation file, --hitboxes file, --frames first:last, --scale s, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
+  --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --right axis, --rotate x:d,y:d,z:d, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
-  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --case-sensitive, --help, --version
+  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --torso-weight bone=w, --torso-parent bone, --fps n, --bind-frame, --case-sensitive, --help, --version
 ```
 
 ```
 mt --base etmain info models/mapobjects/tree/tree.md3
 mt convert bob.md5mesh bob.md3 bob.mdm --animation bob.md5anim --frames 0:10 --scale 2
 mt --base etmain convert characters/temperate/axis/soldier.char soldier.glb --pose a --frames 300:300
+mt convert character.glb character.mdm character.mdx --forward -y
 ```
+
+ET models face +X with +Z up (+Y is their left). `--forward` and `--up` name the axes the model faces and stands
+along as it loads, and turn it to the game's; a character made in Blender faces -Y, so a glTF or FBX from Blender
+needs `--forward -y` (both formats are already Z up after loading; a Y up model gets `--up y`). `--right` names the
+model's right side: any two of `--forward`, `--up` and `--right` give the third (right = forward x up); with all three
+they must agree, because a turn can not swap left and right. A model built mirrored needs `--mirror`, which works in
+the game's axes after the turn (`--mirror y` swaps left and right).
+
+MDX and MDS store each bone's distance to its parent once (measured in the first frame); a frame has only the
+direction. A bone that slides towards or away from its parent (a bolt, a magazine) would swing around the parent
+instead, so writing MDX / MDS warns for every bone whose distance changes more than `--slide-tolerance` (default 0.01
+units), with the frames and the largest difference; `--strict` makes it an error and writes nothing. The app's MDX /
+MDS export logs the same warnings.
+
+Torso weights (MDX / MDS): in the game a bone with a torso weight takes that much of its rotation from the torso
+animation, turned around the torso parent bone; that is how the upper body plays its own animation. Bones named like
+ET's Biped skeleton get ET's weights and `Bip01 Spine` as the torso parent. Any other skeleton can set them in the
+glTF: a joint node's extras `"torsoWeight": 0.5` and `"torsoParent": true` (in Blender, custom properties on the pose
+bones, exported with Include > Custom Properties; Blender does not export custom properties on the bone data, the
+ones set in Edit Mode; ModelTool's glTF export writes the extras too). On the command line,
+`--torso-weight "mp40_*=0.5"` (a name or a pattern with `*` and `?`, repeatable, later ones win) and
+`--torso-parent bone` set them last. Weights must be 0..1 and the torso parent can not have a weight itself.
+`mt info` lists each bone's distance to its parent (what MDX stores), torso weight and the torso parent. In the app
+the Bones panel shows the torso weights and the torso parent in the bone list, warns about settings the game can not
+use, sets a weight for every bone the filter lists (a part of the name or a pattern like `mp40_*`) and shows each
+bone's distance to its parent.
+
+Animation frames from glTF and FBX: the animations are sampled at 24 frames per second (glTF) or the file's rate
+(FBX); `--fps n` sets the rate. Each glTF animation (a Blender action) becomes one sequence with every frame from its
+first key to its last, both included: duration * fps + 1 frames. No rest frame is added: a sequence one frame longer
+than expected starts a frame earlier in Blender (a key on frame 0, or the export's frame range). The sequences follow
+the glTF order and `<name>.aninc` in the same convert call writes them with the frame numbers of the written MDX.
+`--bind-frame` adds the bind pose after the last frame (after `--frames`), with a one frame sequence `bindpose`. `--rotate` adds turns
+around the X, Y and Z axes in degrees, in the given order (`--rotate x:90,z:180`), after `--forward` / `--up`. The
+turn is baked into the vertices, bones, frames, tags and hitboxes before `--pose` and the other edits.
 
 `--simplify 0.5` keeps half of the triangles of every mesh unless the shape changes more than 1 % of the mesh size
 first (`--simplify 0.3:0.02` allows 2 %); `--optimize-meshes` reorders the triangles and vertices for the GPU (the

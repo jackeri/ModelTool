@@ -11,6 +11,11 @@
 #include "mesh_tools.h"
 #include "mesh_optimize.h"
 #include "texture_export.h"
+#include "model_export.h"
+#include "model_mdx.h"
+#include "et_armature.h"
+#include "scene_import.h"
+#include "frame_edit.h"
 #include "model_gltf_write.h"
 #include "shader_script.h"
 #include "player.h"
@@ -37,18 +42,27 @@ namespace mt::cli {
 		/*! Parsed command line */
 		struct Options {
 			std::string command{};
-			std::vector<std::string> arguments{};	  ///< arguments of the command (files)
-			std::vector<std::string> basePaths{};	  ///< --base
-			std::vector<std::string> animations{};	  ///< --animation
-			std::string hitboxes{};					  ///< --hitboxes
-			std::string skin{};						  ///< --skin: write this skin's shaders into the model
-			std::vector<std::string> removeMeshes{};  ///< --remove-mesh name (repeatable)
+			std::vector<std::string> arguments{};					   ///< arguments of the command (files)
+			std::vector<std::string> basePaths{};					   ///< --base
+			std::vector<std::string> animations{};					   ///< --animation
+			std::string hitboxes{};									   ///< --hitboxes
+			std::string skin{};										   ///< --skin: write this skin's shaders into the model
+			std::vector<std::string> removeMeshes{};				   ///< --remove-mesh name (repeatable)
+			std::vector<std::pair<std::string, float>> torsoWeights{}; ///< --torso-weight bone=w (repeatable, in order)
+			std::string torsoParent{};
+			int sampleRate = 0;						  ///< --fps: glTF / FBX animation sampling
+			bool bindFrame = false;					  ///< --bind-frame								   ///< --torso-parent bone
 			bool mergeMeshes = false;				  ///< --merge-meshes
 			int mirror = -1;						  ///< --mirror x|y|z
 			std::string saveHitboxes{};				  ///< --save-hitboxes
 			bool hasFrames = false;					  ///< --frames was given
 			int firstFrame = 0, lastFrame = -1;		  ///< --frames first:last
 			float scale = 1.0f;						  ///< --scale
+			glm::quat rotation{1, 0, 0, 0};			  ///< --rotate, all of them in order
+			bool rotate = false;					  ///< --rotate was given
+			std::string forward{};					  ///< --forward
+			std::string up{};						  ///< --up
+			std::string right{};					  ///< --right
 			std::string normals{};					  ///< --normals smooth|seams|flat
 			float weld = -1.0f;						  ///< --weld distance, negative for no welding
 			bool weldMeshes = false;				  ///< --weld-meshes: weld across meshes too
@@ -58,6 +72,8 @@ namespace mt::cli {
 			bool optimizeMeshes = false;			  ///< --optimize-meshes
 			model::TextureExportOptions textures{};	  ///< --textures folder, --texture-format, --all-shaders
 			bool caseSensitive = false;				  ///< --case-sensitive
+			float slideTolerance = 0.01f;			  ///< --slide-tolerance
+			bool strict = false;					  ///< --strict: warnings about lost data are errors
 			bool lod = false;						  ///< --lod
 			bool pose = false;						  ///< --pose was given
 			float poseArmAngle = 0.0f;				  ///< --pose t|a[:degrees]: degrees the arms point below horizontal
@@ -131,6 +147,50 @@ namespace mt::cli {
 				{
 					options.removeMeshes.push_back(value());
 				}
+				else if (arg == "--torso-weight")
+				{
+					const std::string text = value();
+					const size_t equals = text.rfind('=');
+					if (equals == std::string::npos || equals == 0)
+					{
+						throw UsageError("Invalid torso weight, expected bone=weight (like mp40_*=0.5): " + text);
+					}
+					const float weight = parseFloat(text.substr(equals + 1), arg);
+					if (!(weight >= 0.0f && weight <= 1.0f))
+					{
+						throw UsageError("A torso weight must be 0..1: " + text);
+					}
+					options.torsoWeights.emplace_back(text.substr(0, equals), weight);
+				}
+				else if (arg == "--torso-parent")
+				{
+					options.torsoParent = value();
+				}
+				else if (arg == "--fps")
+				{
+					const std::string text = value();
+					try
+					{
+						size_t used = 0;
+						options.sampleRate = std::stoi(text, &used);
+						if (used != text.size())
+						{
+							throw std::invalid_argument(text);
+						}
+					}
+					catch (const std::exception &)
+					{
+						throw UsageError("Invalid --fps: " + text);
+					}
+					if (options.sampleRate < 1 || options.sampleRate > 1000)
+					{
+						throw UsageError("--fps must be 1..1000");
+					}
+				}
+				else if (arg == "--bind-frame")
+				{
+					options.bindFrame = true;
+				}
 				else if (arg == "--merge-meshes")
 				{
 					options.mergeMeshes = true;
@@ -180,6 +240,27 @@ namespace mt::cli {
 						throw UsageError("The scale must be larger than 0");
 					}
 				}
+				else if (arg == "--rotate" || arg == "--forward" || arg == "--up" || arg == "--right")
+				{
+					const std::string text = value();
+					try
+					{
+						if (arg == "--rotate")
+						{
+							options.rotation = glm::normalize(model::parseRotation(text) * options.rotation);
+							options.rotate = true;
+						}
+						else
+						{
+							(void)model::parseAxis(text);
+							(arg == "--forward" ? options.forward : arg == "--up" ? options.up : options.right) = text;
+						}
+					}
+					catch (const mt_exception &ex)
+					{
+						throw UsageError(ex.what());
+					}
+				}
 				else if (arg == "--weld")
 				{
 					const std::string text = value();
@@ -205,6 +286,18 @@ namespace mt::cli {
 				else if (arg == "--case-sensitive")
 				{
 					options.caseSensitive = true;
+				}
+				else if (arg == "--strict")
+				{
+					options.strict = true;
+				}
+				else if (arg == "--slide-tolerance")
+				{
+					options.slideTolerance = parseFloat(value(), arg);
+					if (!(options.slideTolerance >= 0))
+					{
+						throw UsageError("The slide tolerance can not be negative");
+					}
 				}
 				else if (arg == "--optimize")
 				{
@@ -654,7 +747,20 @@ namespace mt::cli {
 					const auto parent = joint.parentId >= 0 && joint.parentId < int(skeletal->joints.size())
 											? skeletal->joints[joint.parentId].name
 											: std::string("-");
-					out << "  " << i << ": " << joint.name << "  parent " << parent << (joint.asTag ? ", tag" : "") << "\n";
+					out << "  " << i << ": " << joint.name << "  parent " << parent;
+					if (joint.parentId >= 0 && joint.parentId < int(skeletal->joints.size()))
+					{
+						// What MDX / MDS store as the bone's distance to its parent: the first frame's (or the bind pose's)
+						const auto &up = skeletal->joints[size_t(joint.parentId)];
+						const glm::vec3 a = joint.frames.empty() ? joint.location : joint.frames[0].location;
+						const glm::vec3 b = up.frames.empty() ? up.location : up.frames[0].location;
+						out << ", distance " << std::round(glm::distance(a, b) * 1000.0f) / 1000.0f;
+					}
+					if (joint.torsoWeight != 0.0f)
+					{
+						out << ", torso weight " << joint.torsoWeight;
+					}
+					out << (int(i) == skeletal->torsoParent ? ", torso parent" : "") << (joint.asTag ? ", tag" : "") << "\n";
 				}
 				out << "Tags: " << skeletal->tags.size() << "\n";
 				for (const auto &tag : skeletal->tags)
@@ -726,6 +832,73 @@ namespace mt::cli {
 				}
 				model.firstExportFrame = options.firstFrame;
 				model.lastExportFrame = options.lastFrame;
+			}
+
+			if (options.bindFrame)
+			{
+				auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(&model);
+				if (!skeletal)
+				{
+					throw mt_ex("--bind-frame needs a skeletal model");
+				}
+				// The --frames range for real, so the bind pose comes right after it
+				if (options.hasFrames)
+				{
+					if (options.lastFrame + 1 < skeletal->numFrames())
+					{
+						model::skeletal::deleteFrames(*skeletal, options.lastFrame + 1, skeletal->numFrames() - 1);
+					}
+					if (options.firstFrame > 0)
+					{
+						model::skeletal::deleteFrames(*skeletal, 0, options.firstFrame - 1);
+					}
+					skeletal->firstExportFrame = 0;
+					skeletal->lastExportFrame = -1;
+				}
+				const int frame = model::skeletal::appendBindPose(*skeletal);
+				out << "Added the bind pose as frame " << frame << " (sequence bindpose)\n";
+			}
+
+			// Torso settings: the defaults and the file's, then these in order
+			if (!options.torsoWeights.empty() || !options.torsoParent.empty())
+			{
+				auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(&model);
+				if (!skeletal)
+				{
+					throw mt_ex("--torso-weight and --torso-parent need a skeletal model");
+				}
+				for (const auto &[pattern, weight] : options.torsoWeights)
+				{
+					const size_t bones = model::et::setTorsoWeight(*skeletal, pattern, weight);
+					out << "Torso weight " << weight << " for " << bones << (bones == 1 ? " bone" : " bones") << " (" << pattern << ")\n";
+				}
+				if (!options.torsoParent.empty())
+				{
+					model::et::setTorsoParent(*skeletal, options.torsoParent);
+					out << "Torso parent " << skeletal->joints[size_t(skeletal->torsoParent)].name << "\n";
+				}
+				const auto problems = model::et::checkTorso(*skeletal);
+				if (!problems.empty())
+				{
+					throw mt_ex(problems.front());
+				}
+			}
+
+			// The axes first, so a pose sees the model upright
+			if (options.rotate || !options.forward.empty() || !options.up.empty() || !options.right.empty())
+			{
+				const glm::vec3 forward = options.forward.empty() ? glm::vec3(0) : model::parseAxis(options.forward);
+				const glm::vec3 up = options.up.empty() ? glm::vec3(0) : model::parseAxis(options.up);
+				const glm::vec3 right = options.right.empty() ? glm::vec3(0) : model::parseAxis(options.right);
+				glm::quat rotation = model::modelAxesRotation(options.forward.empty() ? nullptr : &forward,
+															  options.up.empty() ? nullptr : &up, options.right.empty() ? nullptr : &right);
+				rotation = glm::normalize(options.rotation * rotation);
+				model.transform.rotation = glm::normalize(rotation * model.transform.rotation);
+				model.transform.location = rotation * model.transform.location;
+				model::bakeTransform(model);
+				const glm::vec3 angles = glm::degrees(glm::eulerAngles(rotation));
+				out << "Rotated the model (x " << std::round(angles.x * 100) / 100 << ", y " << std::round(angles.y * 100) / 100 << ", z "
+					<< std::round(angles.z * 100) / 100 << " degrees)\n";
 			}
 
 			if (options.pose)
@@ -861,6 +1034,25 @@ namespace mt::cli {
 				}
 			}
 
+			// MDX and MDS keep a bone's distance to its parent once: check before writing anything
+			for (size_t i = 1; i < options.arguments.size(); i++)
+			{
+				const std::string ext = model::io::normalizeExtension(options.arguments[i]);
+				if (ext == ".mdx" || ext == ".mds")
+				{
+					const auto slides = model::slidingBones(model, options.slideTolerance);
+					for (const auto &slide : slides)
+					{
+						err << (options.strict ? "Error: " : "Warning: ") << model::slideWarning(slide) << "\n";
+					}
+					if (options.strict && !slides.empty())
+					{
+						throw mt_ex(std::to_string(slides.size()) + " bones would not move as they do (--strict)");
+					}
+					break;
+				}
+			}
+
 			bool bodyOnlyNoted = false;
 			for (size_t i = 1; i < options.arguments.size(); i++)
 			{
@@ -989,9 +1181,32 @@ namespace mt::cli {
 			   "  --pose t|a[:degrees]  convert: replace the frames with a T- or A-pose (arms 40 degrees down, or the\n"
 			   "                        given degrees) of a Biped skeleton, from the first --frames frame or frame 0\n"
 			   "  --scale s             convert: scale the model\n"
+			   "  --forward axis        convert: the direction the model faces as it loads (x, y, z, -x, -y, -z);\n"
+			   "                        it is turned to face +X, the game's forward. Models from Blender face -y:\n"
+			   "                        --forward -y (glTF and FBX are already Z up when they load)\n"
+			   "  --up axis             convert: the model's up direction as it loads (default z); it is turned to +Z\n"
+			   "  --right axis          convert: the model's right as it loads; it is turned to -Y. Any two of\n"
+			   "                        --forward, --up and --right give the third; all three must agree (a model\n"
+			   "                        built mirrored needs --mirror, which works in the game's axes after the turn)\n"
+			   "  --rotate x:d,y:d,z:d  convert: turn the model around the X, Y and Z axes by degrees, in the given\n"
+			   "                        order (repeatable, after --forward / --up), like --rotate z:90\n"
 			   "  --remove-mesh name    convert: remove a mesh (repeatable)\n"
+			   "  --torso-weight b=w    convert: torso weight 0..1 of the bones b (a name or a pattern with * and ?, like\n"
+			   "                        mp40_*=0.5; repeatable, later ones win). MDX / MDS: the bone takes that much of its\n"
+			   "                        rotation from the torso animation. Biped bones get ET's weights, glTF joints\n"
+			   "                        can carry \"torsoWeight\" in their extras (Blender: custom properties on the\n"
+			   "                        pose bones, not the bone data, exported with Include > Custom Properties)\n"
+			   "  --fps n               convert / info: sample glTF and FBX animations at n frames per second (glTF:\n"
+			   "                        24, FBX: the file's rate by default). A glTF animation gets every frame from\n"
+			   "                        its start to its end, both included: duration * fps + 1 frames\n"
+			   "  --bind-frame          convert: add the bind pose as a last frame, with a one frame sequence\n"
+			   "                        \"bindpose\" (after --frames)\n"
+			   "  --torso-parent bone   convert: the bone the torso bones turn around (glTF extras: \"torsoParent\": true)\n"
 			   "  --merge-meshes        convert: merge the meshes that use the same material\n"
 			   "  --mirror x|y|z        convert: mirror the model (bones and tags too) on an axis\n"
+			   "  --slide-tolerance d   convert: MDX / MDS store a bone's distance to its parent once; a bone whose\n"
+			   "                        distance changes more than d units (default 0.01) is reported\n"
+			   "  --strict              convert: data the output can not hold (like those bones) is an error\n"
 			   "  --skin file           convert: write the skin's shaders into the materials of the meshes it names\n"
 			   "  --weld d              convert: move vertices closer than d to one place (closes cracks and gaps)\n"
 			   "  --weld-meshes         convert: weld vertices of different meshes too (distance 0.15 without --weld)\n"
@@ -1018,6 +1233,7 @@ namespace mt::cli {
 		try
 		{
 			Options options = parse(args);
+			const model::import::SampleRateScope sampling(options.sampleRate);
 
 			if (options.version)
 			{

@@ -118,6 +118,7 @@ namespace mt::model {
 			int skin = -1;
 			std::vector<int> children;
 			std::vector<float> weights;
+			std::string extras; ///< JSON members of the node's extras, without braces
 		};
 
 		/*! An animation channel: the node, the path and its keyframes */
@@ -611,6 +612,15 @@ namespace mt::model {
 					const Point point = local(j, rest);
 					joint.translation = point.location;
 					joint.rotation = point.rotation;
+					// The ET torso settings as extras (our importer reads them back)
+					if (model.joints[j].torsoWeight > 0.0f)
+					{
+						joint.extras = "\"torsoWeight\":" + std::to_string(model.joints[j].torsoWeight);
+					}
+					if (int(j) == model.torsoParent)
+					{
+						joint.extras += std::string(joint.extras.empty() ? "" : ",") + "\"torsoParent\":true";
+					}
 					jointNodes[j] = addNode(joint, -1);
 					placed.attach[tools::lowercase(joint.name)] = jointNodes[j];
 				}
@@ -947,6 +957,10 @@ namespace mt::model {
 					if (!node.children.empty())
 					{
 						json += ",\"children\":" + list(node.children);
+					}
+					if (!node.extras.empty())
+					{
+						json += ",\"extras\":{" + node.extras + "}";
 					}
 					nodeJson.push_back(json + "}");
 				}

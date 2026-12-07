@@ -15,6 +15,24 @@ namespace mt::model::import {
 		return name.size() >= 4 && std::equal(name.begin(), name.begin() + 4, "tag_", [](char a, char b) { return std::tolower(a) == b; });
 	}
 
+	void placeBoneTags(Scene &scene, const std::vector<glm::mat4> &rest)
+	{
+		if (rest.size() != scene.nodes.size())
+		{
+			throw mt_ex("The rest pose does not have every node");
+		}
+
+		for (size_t i = 0; i < scene.nodes.size(); i++)
+		{
+			Node &node = scene.nodes[i];
+			if (node.boneTag && node.parent >= 0 && node.parent < int(i))
+			{
+				const auto parent = size_t(node.parent);
+				node.bind = scene.nodes[parent].bind * glm::inverse(rest[parent]) * rest[i];
+			}
+		}
+	}
+
 	namespace {
 		/*! Applies the scene's axis and unit conversion */
 		struct Conversion {
@@ -71,6 +89,40 @@ namespace mt::model::import {
 					throw mt_ex("Node " + scene.nodes[i].name + " comes before its parent");
 				}
 			}
+		}
+
+		/**
+		 * Does a bone keep its place and rotation on its parent bone in every frame? A bone tag is fixed to its bone, so
+		 * only such a bone becomes one without losing its own animation.
+		 */
+		bool fixedOnParent(const skeletal::SkeletalModel &model, int index)
+		{
+			constexpr float DISTANCE_TOLERANCE = 0.01f; // game units
+			constexpr float ROTATION_TOLERANCE = 1e-5f; // 1 - |dot| of the quaternions, about 0.5 degrees
+
+			const auto &joint = model.joints.at(size_t(index));
+			if (joint.parentId < 0)
+			{
+				return false;
+			}
+
+			const auto &parent = model.joints.at(size_t(joint.parentId));
+			auto local = [](const Point &bone, const Point &parentBone) {
+				const glm::quat inverse = glm::inverse(parentBone.rotation);
+				return Point{inverse * (bone.location - parentBone.location), glm::normalize(inverse * bone.rotation)};
+			};
+
+			const Point rest = local(joint, parent);
+			for (size_t frame = 0; frame < joint.frames.size() && frame < parent.frames.size(); frame++)
+			{
+				const Point posed = local(joint.frames[frame], parent.frames[frame]);
+				if (glm::distance(posed.location, rest.location) > DISTANCE_TOLERANCE
+					|| 1.0f - std::abs(glm::dot(posed.rotation, rest.rotation)) > ROTATION_TOLERANCE)
+				{
+					return false;
+				}
+			}
+			return true;
 		}
 
 		Model *toSkeletal(Scene &scene, const Conversion &convert)
@@ -169,6 +221,32 @@ namespace mt::model::import {
 
 			et::markTagBones(*model);
 			et::applyDefaultJointInformation(*model);
+			// Torso settings from the file override the defaults
+			for (size_t i = 0; i < scene.nodes.size() && i < model->joints.size(); i++)
+			{
+				if (scene.nodes[i].torsoWeight >= 0.0f)
+				{
+					if (scene.nodes[i].torsoWeight > 1.0f)
+					{
+						throw mt_ex("Bone " + scene.nodes[i].name
+									+ " has a torso weight over 1: " + std::to_string(scene.nodes[i].torsoWeight));
+					}
+					model->joints[i].torsoWeight = scene.nodes[i].torsoWeight;
+				}
+				if (scene.nodes[i].torsoParent)
+				{
+					model->torsoParent = int(i);
+				}
+			}
+
+			// Tags that are no bones in the file become bone tags, last first so the indices still match the nodes
+			for (int i = std::min(int(scene.nodes.size()), int(model->joints.size())) - 1; i >= 0; i--)
+			{
+				if (scene.nodes[size_t(i)].boneTag && fixedOnParent(*model, i))
+				{
+					skeletal::bakeTag(*model, i);
+				}
+			}
 
 			if (scene.numFrames > 0)
 			{
@@ -331,5 +409,23 @@ namespace mt::model::import {
 		model->images = std::move(scene.images);
 		model->materialSettings = std::move(scene.materialSettings);
 		return model.release();
+	}
+
+	namespace {
+		int sampleRateSetting = 0;
+	}
+
+	int sampleRate()
+	{
+		return sampleRateSetting;
+	}
+
+	void setSampleRate(int fps)
+	{
+		if (fps < 0)
+		{
+			throw mt_ex("The sample rate can not be negative");
+		}
+		sampleRateSetting = fps;
 	}
 }

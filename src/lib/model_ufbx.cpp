@@ -100,11 +100,17 @@ namespace mt::model {
 					return false;
 				}
 
-				if (node->bone)
+				if (node->bone || isClusterBone(node))
 				{
 					return true;
 				}
 
+				return node->mesh && node->mesh->skin_deformers.count == 0;
+			}
+
+			/*! Node is the bone of a skin cluster */
+			bool isClusterBone(const ufbx_node *node) const
+			{
 				for (size_t i = 0; i < scene->skin_clusters.count; i++)
 				{
 					if (scene->skin_clusters.data[i]->bone_node == node)
@@ -112,8 +118,7 @@ namespace mt::model {
 						return true;
 					}
 				}
-
-				return node->mesh && node->mesh->skin_deformers.count == 0;
+				return false;
 			}
 
 			void collectNodes()
@@ -160,6 +165,8 @@ namespace mt::model {
 						nodeIndex[node->typed_id] = int(target.nodes.size());
 						if (import::isTagName(joint.name))
 						{
+							// A tag node that is no bone (a Blender empty parented to a bone) is no bone in the file
+							joint.boneTag = !node->bone && !node->mesh && !isClusterBone(node);
 							target.tags.push_back(int(target.nodes.size()));
 						}
 						target.nodes.push_back(joint);
@@ -169,6 +176,12 @@ namespace mt::model {
 					{
 						stack.push_back(node->children.data[c - 1]);
 					}
+				}
+
+				std::vector<glm::mat4> rest;
+				for (const auto &joint : target.nodes)
+				{
+					rest.push_back(joint.bind);
 				}
 
 				// The bind pose of the bones comes from the skin clusters (see chooseReferencePose)
@@ -184,11 +197,15 @@ namespace mt::model {
 						}
 					}
 				}
+
+				import::placeBoneTags(target, rest);
 			}
 
 			void sampleAnimations()
 			{
-				const double fps = scene->settings.frames_per_second > 0 ? scene->settings.frames_per_second : import::DEFAULT_FPS;
+				const double fps = import::sampleRate() > 0				   ? double(import::sampleRate())
+								   : scene->settings.frames_per_second > 0 ? scene->settings.frames_per_second
+																		   : import::DEFAULT_FPS;
 
 				for (size_t s = 0; s < scene->anim_stacks.count; s++)
 				{

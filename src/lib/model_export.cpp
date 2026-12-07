@@ -340,4 +340,129 @@ namespace mt::model {
 		out->validate();
 		return out;
 	}
+
+	glm::vec3 parseAxis(const std::string &text)
+	{
+		std::string axis = tools::lowercase(text);
+		float sign = 1.0f;
+		if (!axis.empty() && (axis[0] == '-' || axis[0] == '+'))
+		{
+			sign = axis[0] == '-' ? -1.0f : 1.0f;
+			axis.erase(0, 1);
+		}
+		if (axis == "x")
+		{
+			return {sign, 0, 0};
+		}
+		if (axis == "y")
+		{
+			return {0, sign, 0};
+		}
+		if (axis == "z")
+		{
+			return {0, 0, sign};
+		}
+		throw mt_ex("Invalid axis, expected x, y or z with an optional sign (like -y): " + text);
+	}
+
+	glm::quat parseRotation(const std::string &text)
+	{
+		glm::quat rotation{1, 0, 0, 0};
+		std::stringstream parts(text);
+		std::string part;
+		bool any = false;
+		while (std::getline(parts, part, ','))
+		{
+			const size_t colon = part.find(':');
+			if (colon == std::string::npos)
+			{
+				throw mt_ex("Invalid rotation, expected axis:degrees (like z:90): " + part);
+			}
+			const glm::vec3 axis = parseAxis(part.substr(0, colon));
+			float degrees = 0.0f;
+			try
+			{
+				size_t used = 0;
+				const std::string number = part.substr(colon + 1);
+				degrees = std::stof(number, &used);
+				if (used != number.size() || !std::isfinite(degrees))
+				{
+					throw std::invalid_argument(number);
+				}
+			}
+			catch (const std::exception &)
+			{
+				throw mt_ex("Invalid rotation degrees: " + part);
+			}
+			// Later turns go after the earlier ones, around the model axes
+			rotation = glm::normalize(glm::angleAxis(glm::radians(degrees), axis) * rotation);
+			any = true;
+		}
+		if (!any)
+		{
+			throw mt_ex("Empty rotation, expected axis:degrees (like z:90)");
+		}
+		return rotation;
+	}
+
+	glm::quat modelAxesRotation(const glm::vec3 *forward, const glm::vec3 *up, const glm::vec3 *right)
+	{
+		auto unit = [](const glm::vec3 &v) {
+			if (glm::length(v) < 1e-6f)
+			{
+				throw mt_ex("An axis direction can not be zero");
+			}
+			return glm::normalize(v);
+		};
+		if (forward && up && right)
+		{
+			if (glm::distance(glm::cross(unit(*forward), unit(*up)), unit(*right)) > 1e-3f)
+			{
+				throw mt_ex("The forward, up and right axes do not agree: right must be forward x up (a model built "
+							"mirrored needs a mirror, like --mirror y)");
+			}
+			return axesRotation(*forward, *up);
+		}
+		if (forward && right)
+		{
+			return axesRotation(*forward, glm::cross(unit(*right), unit(*forward)));
+		}
+		if (up && right)
+		{
+			return axesRotation(glm::cross(unit(*up), unit(*right)), *up);
+		}
+		if (forward || right)
+		{
+			const glm::vec3 z = up ? unit(*up) : glm::vec3(0, 0, 1);
+			return forward ? axesRotation(*forward, z) : axesRotation(glm::cross(z, unit(*right)), z);
+		}
+		if (up)
+		{
+			// Only up: the shortest turn to +Z
+			const glm::vec3 u = unit(*up);
+			if (u.z < -0.5f)
+			{
+				return glm::angleAxis(glm::pi<float>(), glm::vec3(1, 0, 0));
+			}
+			if (u.z < 0.5f)
+			{
+				return glm::angleAxis(glm::half_pi<float>(), glm::normalize(glm::cross(u, glm::vec3(0, 0, 1))));
+			}
+		}
+		return {1, 0, 0, 0};
+	}
+
+	glm::quat axesRotation(const glm::vec3 &forward, const glm::vec3 &up)
+	{
+		if (glm::length(forward) < 1e-6f || glm::length(up) < 1e-6f
+			|| std::abs(glm::dot(glm::normalize(forward), glm::normalize(up))) > 1e-4f)
+		{
+			throw mt_ex("The forward and up axes must be at right angles");
+		}
+		const glm::vec3 f = glm::normalize(forward), u = glm::normalize(up);
+		const glm::vec3 left = glm::cross(u, f);
+		// Rows: the model's forward, left and up become X, Y and Z
+		const glm::mat3 toGame = glm::transpose(glm::mat3(f, left, u));
+		return glm::normalize(glm::quat_cast(toGame));
+	}
 }

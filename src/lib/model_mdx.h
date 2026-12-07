@@ -42,6 +42,29 @@ namespace mt::model {
 	 */
 	std::vector<byte> encodeMDX(const Model &model);
 
+	/*! A bone whose distance to its parent changes over the frames */
+	struct BoneSlide {
+		std::string bone{};	  ///< bone name
+		std::string parent{}; ///< parent bone name
+		int firstFrame = 0;	  ///< first written frame where the distance is off
+		int lastFrame = 0;	  ///< last one
+		float largest = 0.0f; ///< largest difference to the stored distance, units
+	};
+
+	/**
+	 * Bones that MDX (and MDS) can not write as they move: a frame keeps only each bone's direction from its parent, the
+	 * distance is stored once (measured in the first written frame), so a bone that slides towards or away from its
+	 * parent swings on a circle around it instead. Checks the frames as the writers write them (export frames, model
+	 * transform)
+	 * @param model model to check (not skeletal: nothing found)
+	 * @param tolerance difference to the stored distance that is allowed, units
+	 * @return the bones off by more, in bone order
+	 */
+	std::vector<BoneSlide> slidingBones(const Model &model, float tolerance = 0.01f);
+
+	/*! @return the warning text for a sliding bone */
+	std::string slideWarning(const BoneSlide &slide);
+
 	/**
 	 * Write a skeletal model's animation as an MDX file
 	 * @param model model to write

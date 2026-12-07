@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <sstream>
 
 using namespace mt;
@@ -258,4 +259,175 @@ TEST(CliTest, CaseSensitive)
 
 	auto exact = run({"--base", "data", "--case-sensitive", "info", "MODELS/MD3/TUBE.md3"});
 	EXPECT_EQ(exact.code, cli::EXIT_FAILED);
+}
+
+TEST(CliTest, ConvertAxes)
+{
+	std::filesystem::create_directories("tmp/cli_axes");
+	io::FileSystem disk;
+	auto load = [&](const std::string &path) {
+		return std::unique_ptr<Model>(model::io::loadModel(disk.loadFile(std::filesystem::absolute(path).string())));
+	};
+
+	// A model facing -Y (like one from Blender) turned to face +X: -Y goes to +X, +X to +Y, Z stays
+	auto result = run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/tube.md3", "--forward", "-y"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_TRUE(contains(result.out, "Rotated the model"));
+	auto before = load("data/models/md3/tube.md3");
+	auto after = load("tmp/cli_axes/tube.md3");
+	const auto &a = dynamic_cast<model::morph::MorphModel &>(*before).meshes[0].frames[0];
+	const auto &b = dynamic_cast<model::morph::MorphModel &>(*after).meshes[0].frames[0];
+	ASSERT_EQ(a.size(), b.size());
+	for (size_t v = 0; v < a.size(); v++)
+	{
+		const glm::vec3 expected{-a[v].pos.y, a[v].pos.x, a[v].pos.z};
+		EXPECT_NEAR(glm::distance(b[v].pos, expected), 0.0f, 0.02f) << v; // MD3 stores 1/64 units
+	}
+
+	// Y up (like an unconverted export) to Z up, then --rotate after it; bones and frames turn along
+	result = run({"convert", "data/models/mdm/mannequin.mdm", "tmp/cli_axes/m.mdm", "tmp/cli_axes/m.mdx", "--animation",
+				  "data/models/mdm/mannequin.mdx", "--up", "y", "--rotate", "z:90"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	auto original = load("data/models/mdm/mannequin.mdm");
+	model::io::loadAnimation(original.get(), disk.loadFile(std::filesystem::absolute("data/models/mdm/mannequin.mdx").string()));
+	auto turned = load("tmp/cli_axes/m.mdm");
+	model::io::loadAnimation(turned.get(), disk.loadFile(std::filesystem::absolute("tmp/cli_axes/m.mdx").string()));
+	const auto &bones = dynamic_cast<model::skeletal::SkeletalModel &>(*original).joints;
+	const auto &turnedBones = dynamic_cast<model::skeletal::SkeletalModel &>(*turned).joints;
+	// Up y: +Y goes to +Z (90 degrees around X), then 90 degrees around Z
+	const glm::quat expected
+		= glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 0, 1)) * glm::angleAxis(glm::radians(90.0f), glm::vec3(1, 0, 0));
+	for (size_t bone = 0; bone < bones.size(); bone++)
+	{
+		EXPECT_NEAR(glm::distance(turnedBones[bone].frames[3].location, expected * bones[bone].frames[3].location), 0.0f, 0.05f) << bone;
+	}
+
+	// Errors
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--forward", "q"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--rotate", "z"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--rotate", "w:90"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--forward", "x", "--up", "-x"}).code, cli::EXIT_FAILED);
+	// Right given with forward: the same turn as forward and up; a mirrored right is refused
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/r.md3", "--forward", "-y", "--right", "-x"}).code, cli::EXIT_OK);
+	auto right = load("tmp/cli_axes/r.md3");
+	EXPECT_NEAR(glm::distance(dynamic_cast<model::morph::MorphModel &>(*right).meshes[0].frames[0][0].pos, b[0].pos), 0.0f, 0.02f);
+	result = run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--forward", "-y", "--up", "z", "--right", "x"});
+	EXPECT_EQ(result.code, cli::EXIT_FAILED);
+	EXPECT_TRUE(contains(result.err, "--mirror"));
+	std::filesystem::remove_all("tmp/cli_axes");
+}
+
+TEST(CliTest, ConvertSlidingBones)
+{
+	// A bone that moves away from its parent (MD5 keeps it, MDX can not)
+	std::filesystem::create_directories("tmp/cli_slide");
+	auto result = run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/bob.mdm", "tmp/cli_slide/bob.mdx",
+					   "--animation", "data/models/md5/bob_lamp_update_export.md5anim"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	// Whatever bob does, a tolerance of 1000 units hides it; the strict run fails only when something slides
+	const bool slides = contains(result.err, "changes its distance to");
+	EXPECT_EQ(slides, contains(result.err, "Warning: bone"));
+	result = run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/bob2.mdx", "--animation",
+				  "data/models/md5/bob_lamp_update_export.md5anim", "--slide-tolerance", "1000", "--strict"});
+	EXPECT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_FALSE(contains(result.err, "changes its distance"));
+	result = run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/bob3.mdx", "--animation",
+				  "data/models/md5/bob_lamp_update_export.md5anim", "--slide-tolerance", "0", "--strict"});
+	EXPECT_EQ(result.code, cli::EXIT_FAILED);
+	EXPECT_TRUE(contains(result.err, "Error: bone"));
+	EXPECT_FALSE(std::filesystem::exists("tmp/cli_slide/bob3.mdx"));
+	EXPECT_EQ(run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_slide/x.mdx", "--slide-tolerance", "-1"}).code,
+			  cli::EXIT_USAGE);
+	std::filesystem::remove_all("tmp/cli_slide");
+}
+
+TEST(CliTest, ConvertTorsoSettings)
+{
+	std::filesystem::create_directories("tmp/cli_torso");
+	const std::string bob = "data/models/md5/bob_lamp_update_export.md5mesh";
+	const std::string walk = "data/models/md5/bob_lamp_update_export.md5anim";
+
+	// Set on the command line, kept in the glTF extras, read back from them into the MDX
+	auto result = run({"convert", bob, "tmp/cli_torso/bob.glb", "--animation", walk, "--torso-weight", "upperarm*=0.5", "--torso-weight",
+					   "upperarm.R=0.75", "--torso-parent", "spine"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_TRUE(contains(result.out, "Torso weight 0.5 for 2 bones (upperarm*)"));
+	EXPECT_TRUE(contains(result.out, "Torso parent spine"));
+	result = run({"convert", "tmp/cli_torso/bob.glb", "tmp/cli_torso/bob.mdm", "tmp/cli_torso/bob.mdx"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+
+	io::FileSystem disk;
+	std::unique_ptr<Model> mdx(model::io::loadModel(disk.loadFile(std::filesystem::absolute("tmp/cli_torso/bob.mdm").string())));
+	model::io::loadAnimation(mdx.get(), disk.loadFile(std::filesystem::absolute("tmp/cli_torso/bob.mdx").string()));
+	const auto &skeletal = dynamic_cast<model::skeletal::SkeletalModel &>(*mdx);
+	std::map<std::string, float> weights;
+	for (const auto &joint : skeletal.joints)
+	{
+		weights[joint.name] = joint.torsoWeight;
+	}
+	EXPECT_EQ(weights["upperarm.L"], 0.5f);
+	EXPECT_EQ(weights["upperarm.R"], 0.75f);
+	EXPECT_EQ(weights["spine"], 0.0f);
+	ASSERT_GE(skeletal.torsoParent, 0);
+	EXPECT_EQ(skeletal.joints[size_t(skeletal.torsoParent)].name, "spine");
+
+	// mt info shows them
+	result = run({"info", "tmp/cli_torso/bob.glb"});
+	EXPECT_TRUE(contains(result.out, "upperarm.R  parent")) << result.out;
+	EXPECT_TRUE(contains(result.out, "torso weight 0.75"));
+	EXPECT_TRUE(contains(result.out, ", torso parent"));
+
+	// Errors: a weight outside 0..1, no bone matching, a torso parent with a weight of its own
+	EXPECT_EQ(run({"convert", bob, "tmp/cli_torso/x.mdm", "--torso-weight", "spine=2"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", bob, "tmp/cli_torso/x.mdm", "--torso-weight", "spine"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", bob, "tmp/cli_torso/x.mdm", "--torso-weight", "nothing*=0.5"}).code, cli::EXIT_FAILED);
+	result = run({"convert", bob, "tmp/cli_torso/x.mdm", "--torso-weight", "spine=0.5", "--torso-parent", "spine"});
+	EXPECT_EQ(result.code, cli::EXIT_FAILED);
+	EXPECT_TRUE(contains(result.err, "has a torso weight itself"));
+	std::filesystem::remove_all("tmp/cli_torso");
+}
+
+TEST(CliTest, ConvertSampleRateAndBindFrame)
+{
+	std::filesystem::create_directories("tmp/cli_fps");
+	auto result = run({"convert", "data/models/md5/bob_lamp_update_export.md5mesh", "tmp/cli_fps/bob.glb", "--animation",
+					   "data/models/md5/bob_lamp_update_export.md5anim"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+
+	// glTF: every frame from start to end, both included; half the rate gives half the steps
+	auto frames = [](const std::string &info) {
+		const size_t at = info.find("Frames: ");
+		return at == std::string::npos ? -1 : std::stoi(info.substr(at + 8));
+	};
+	const int at24 = frames(run({"info", "tmp/cli_fps/bob.glb"}).out);
+	result = run({"info", "tmp/cli_fps/bob.glb", "--fps", "12"});
+	const int at12 = frames(result.out);
+	ASSERT_GT(at24, 10);
+	EXPECT_EQ(at24 - 1, 2 * (at12 - 1));
+	EXPECT_TRUE(contains(result.out, "12 fps"));
+	// The rate is only for that run
+	EXPECT_EQ(frames(run({"info", "tmp/cli_fps/bob.glb"}).out), at24);
+	EXPECT_EQ(run({"info", "tmp/cli_fps/bob.glb", "--fps", "0"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"info", "tmp/cli_fps/bob.glb", "--fps", "x"}).code, cli::EXIT_USAGE);
+
+	// The bind pose after the --frames range, with its own sequence
+	result = run({"convert", "tmp/cli_fps/bob.glb", "tmp/cli_fps/b.mdm", "tmp/cli_fps/b.mdx", "tmp/cli_fps/b.aninc", "--frames", "10:19",
+				  "--bind-frame"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_TRUE(contains(result.out, "Added the bind pose as frame 10"));
+	std::string aninc;
+	{
+		std::ifstream file("tmp/cli_fps/b.aninc");
+		aninc.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+	}
+	EXPECT_TRUE(contains(aninc, "bindpose\t10\t1\t0")) << aninc;
+	result = run({"info", "tmp/cli_fps/b.mdm", "--animation", "tmp/cli_fps/b.mdx"});
+	EXPECT_EQ(frames(result.out), 11);
+
+	// An MDX has no bind pose
+	EXPECT_EQ(run({"convert", "data/models/mdm/mannequin.mdm", "tmp/cli_fps/x.mdx", "--animation", "data/models/mdm/mannequin.mdx",
+				   "--bind-frame"})
+				  .code,
+			  cli::EXIT_FAILED);
+	std::filesystem::remove_all("tmp/cli_fps");
 }

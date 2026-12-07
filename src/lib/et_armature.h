@@ -31,6 +31,35 @@ namespace mt::model::et {
 	void applyDefaultJointInformation(SkeletalModel &model);
 
 	/**
+	 * Does a bone name match a pattern: '*' any characters, '?' one, case ignored
+	 */
+	bool matchesBoneName(const std::string &name, const std::string &pattern);
+
+	/**
+	 * Set the torso weight of the bones matching a pattern (matchesBoneName). In the game a bone with a weight takes
+	 * that much of its rotation from the torso animation, turned around the torso parent
+	 * @param model model to change
+	 * @param pattern bone name or pattern like "mp40_*"
+	 * @param weight 0..1
+	 * @return number of bones changed
+	 * @throws mt::mt_exception for a weight outside 0..1 or when no bone matches
+	 */
+	size_t setTorsoWeight(SkeletalModel &model, const std::string &pattern, float weight);
+
+	/**
+	 * Set the torso parent: the bone the torso bones turn around
+	 * @throws mt::mt_exception if there is no bone with the name (case ignored)
+	 */
+	void setTorsoParent(SkeletalModel &model, const std::string &name);
+
+	/**
+	 * Check the torso settings the way the game uses them: weights 0..1, a torso parent that exists and has no weight
+	 * itself (its place is the pivot before the torso bones turn)
+	 * @return human readable problems, empty if fine
+	 */
+	std::vector<std::string> checkTorso(const SkeletalModel &model);
+
+	/**
 	 * Mark bones without children (or tags) that are named "tag_*" as tags
 	 * @param model model to update
 	 */

@@ -5,6 +5,8 @@
 #include "skeletal_tools.h"
 #include "idtech.h"
 
+#include <cstdio>
+
 namespace mt::model {
 	using namespace mt::idtech;
 	using namespace mt::model::skeletal;
@@ -372,6 +374,65 @@ namespace mt::model {
 			model->currentFrame = currentFrame;
 			throw;
 		}
+	}
+
+	std::vector<BoneSlide> slidingBones(const Model &source, float tolerance)
+	{
+		if (!dynamic_cast<const SkeletalModel *>(&source))
+		{
+			return {};
+		}
+		auto prepared = prepareForExport(source);
+		const auto &model = dynamic_cast<const SkeletalModel &>(*prepared);
+		const int frames = detail::etFrameCount(model);
+		std::vector<BoneSlide> out;
+		for (size_t bone = 0; bone < model.joints.size(); bone++)
+		{
+			const int parent = model.joints[bone].parentId;
+			if (parent < 0 || frames < 2)
+			{
+				continue;
+			}
+			// The distance writeBoneInfos stores
+			auto distance = [&](int frame) {
+				return glm::distance(detail::etFramePose(model, int(bone), frame).location,
+									 detail::etFramePose(model, parent, frame).location);
+			};
+			const float stored = distance(0);
+			BoneSlide slide;
+			slide.firstFrame = -1;
+			for (int frame = 1; frame < frames; frame++)
+			{
+				const float off = std::abs(distance(frame) - stored);
+				if (off > tolerance)
+				{
+					if (slide.firstFrame < 0)
+					{
+						slide.firstFrame = frame;
+					}
+					slide.lastFrame = frame;
+					slide.largest = std::max(slide.largest, off);
+				}
+			}
+			if (slide.firstFrame >= 0)
+			{
+				slide.bone = model.joints[bone].name;
+				slide.parent = model.joints[size_t(parent)].name;
+				out.push_back(slide);
+			}
+		}
+		return out;
+	}
+
+	std::string slideWarning(const BoneSlide &slide)
+	{
+		char largest[32];
+		std::snprintf(largest, sizeof(largest), "%.2f", double(slide.largest));
+		const std::string frames = slide.firstFrame == slide.lastFrame
+									   ? "frame " + std::to_string(slide.firstFrame)
+									   : "frames " + std::to_string(slide.firstFrame) + "-" + std::to_string(slide.lastFrame);
+		return "bone \"" + slide.bone + "\" changes its distance to \"" + slide.parent + "\" by up to " + largest + " units (" + frames
+			   + "): MDX keeps only the direction from the parent, so the bone swings around it instead of sliding";
 	}
 
 	std::vector<byte> encodeMDX(const Model &source)

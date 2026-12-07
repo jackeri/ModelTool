@@ -119,6 +119,7 @@ bool mt::GLWindow::init()
 	logger->debug("Loaded OpenGL according to Glad {}.{}", GLAD_VERSION_MAJOR(gladVersion), GLAD_VERSION_MINOR(gladVersion));
 
 	propertyPanel = make_ref<ModelPropertyPanel>();
+	timelinePanel = make_ref<TimelinePanel>();
 	try
 	{
 		scenePanel = make_ref<ScenePanel>();
@@ -194,6 +195,8 @@ void mt::GLWindow::loop()
 		propertyPanel->render();
 
 		scenePanel->render();
+
+		timelinePanel->render();
 
 		view->endFrame();
 
@@ -433,6 +436,7 @@ bool mt::GLWindow::screenshot()
 			view->draw();
 			propertyPanel->render();
 			scenePanel->render();
+			timelinePanel->render();
 			view->endFrame();
 		}
 

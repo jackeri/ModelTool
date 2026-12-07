@@ -2,6 +2,9 @@
 
 #include "mt.h"
 #include "model.h"
+#include "model_history.h"
+#include "frame_edit.h"
+#include "keyframes.h"
 #include "model_md3.h"
 #include "morph_model.h"
 #include "filesystem.h"
@@ -23,8 +26,19 @@ namespace mt {
 	enum class EditTarget
 	{
 		None,
-		Tag,   ///< ViewSettings::selectedTag
-		Hitbox ///< ViewSettings::selectedHitbox
+		Tag,	///< ViewSettings::selectedTag
+		Hitbox, ///< ViewSettings::selectedHitbox
+		Bone	///< ViewSettings::selectedBone, posed in the current frame
+	};
+
+	/*! Frames a bone pose change applies to */
+	enum class PoseFrames
+	{
+		Current,   ///< the shown frame
+		Sequence,  ///< the played range (the sequence)
+		All,	   ///< every frame
+		Selection, ///< the frames selected in the timeline (the shown frame when nothing is selected)
+		Key		   ///< the shown frame becomes a key of the changed bones, the frames around follow the keys
 	};
 
 	/*! What the edit gizmo does */
@@ -61,6 +75,13 @@ namespace mt {
 		bool drawGizmo = true;									///< orientation gizmo in the corner of the scene
 		int selectedHitbox = -1;								///< hitbox drawn highlighted (open in the hitbox panel)
 		int selectedTag = -1;									///< tag selected for the gizmo
+		int selectedBone = -1;									///< bone selected for posing
+		PoseFrames poseFrames = PoseFrames::Current;			///< frames a bone pose change applies to
+		int selectionFirst = -1;								///< first frame selected in the timeline, -1 for none
+		int selectionLast = -1;									///< last frame selected in the timeline
+		bool poseIk = false;									///< moving a bone bends the bones above it (IK)
+		int ikLength = 2;										///< bones the IK bends: 2 for an arm or a leg, more for a spine
+		int poseEase = 0;										///< frames before and after them that blend the change in and out
 		EditTarget editTarget = EditTarget::None;				///< what the gizmo moves
 		GizmoMode gizmoMode = GizmoMode::Move;					///< what the edit gizmo does
 		bool gizmoLocal = true;									///< the gizmo axes follow the edited object instead of the world
@@ -100,35 +121,110 @@ namespace mt {
 		friend Ref<State> singleton_ref<State>();
 
 	  public:
-		Ref<Model> model = nullptr;					   ///< currently loaded model
-		ImColor clearColor{0.15f, 0.16f, 0.18f};	   ///< scene background color (the top of the gradient)
-		Background background = Background::Color;	   ///< what is behind the model
-		ImColor backgroundBottom{0.55f, 0.58f, 0.62f}; ///< bottom color of the gradient background
-		std::string skyBox{};						   ///< sky box of the shaders (skyParms) for Background::SkyBox
-		ui::Theme theme = ui::Theme::Darker;		   ///< user interface colors
-		float fontSize = ui::DEFAULT_FONT_SIZE;		   ///< user interface font size
-		io::FileSystem filesystem{};				   ///< used filesystem, which will be initialized by the ImGuiView
-		std::string modelPath{};					   ///< path of the loaded model, textures are also looked up next to it
-		ViewSettings view{};						   ///< scene drawing settings
-		model::Playback playback{};					   ///< animation playback
-		TextureCache textures{};					   ///< loaded textures
-		bool frameCamera = false;					   ///< the scene panel should point the camera at the model
-		bool resetCamera = false;					   ///< the scene panel should reset the camera
-		AppSettings settings{};						   ///< settings kept between runs
-		bool persistSettings = false;				   ///< load and save the settings (off for screenshots)
-		std::vector<std::string> basePaths{};		   ///< base folders added by the user
-		bool showLog = true;						   ///< the log panel is open
-		model::Skin skin{};							   ///< skin of the main model
-		std::vector<Attachment> attachments{};		   ///< models drawn on tags, parents come before their children
-		bool isPlayer = false;						   ///< a three part player model is loaded (lower is the main model)
-		model::PlayerFiles player{};				   ///< files of the player model
-		model::PlayerConfig playerConfig{};			   ///< animation.cfg of the player model
-		std::optional<AttachRequest> attachRequest{};  ///< attach a model to this tag or bone (handled by the menu view)
-		std::string playerSkin{};					   ///< skin name of the player model
-		bool isCharacter = false;					   ///< an ET character (.char) is loaded (the body is the main model)
-		std::string characterPath{};				   ///< the .char file
-		model::CharacterDef character{};			   ///< the parsed .char file
-		bool characterUndressed = false;			   ///< the undressed corpse model and skin are shown
+		Ref<Model> model = nullptr;						   ///< currently loaded model
+		ImColor clearColor{0.15f, 0.16f, 0.18f};		   ///< scene background color (the top of the gradient)
+		Background background = Background::Color;		   ///< what is behind the model
+		ImColor backgroundBottom{0.55f, 0.58f, 0.62f};	   ///< bottom color of the gradient background
+		std::string skyBox{};							   ///< sky box of the shaders (skyParms) for Background::SkyBox
+		ui::Theme theme = ui::Theme::Darker;			   ///< user interface colors
+		float fontSize = ui::DEFAULT_FONT_SIZE;			   ///< user interface font size
+		io::FileSystem filesystem{};					   ///< used filesystem, which will be initialized by the ImGuiView
+		std::string modelPath{};						   ///< path of the loaded model, textures are also looked up next to it
+		ViewSettings view{};							   ///< scene drawing settings
+		model::Playback playback{};						   ///< animation playback
+		TextureCache textures{};						   ///< loaded textures
+		bool frameCamera = false;						   ///< the scene panel should point the camera at the model
+		bool resetCamera = false;						   ///< the scene panel should reset the camera
+		AppSettings settings{};							   ///< settings kept between runs
+		bool persistSettings = false;					   ///< load and save the settings (off for screenshots)
+		std::vector<std::string> basePaths{};			   ///< base folders added by the user
+		bool showLog = true;							   ///< the log panel is open
+		model::Skin skin{};								   ///< skin of the main model
+		std::vector<Attachment> attachments{};			   ///< models drawn on tags, parents come before their children
+		bool isPlayer = false;							   ///< a three part player model is loaded (lower is the main model)
+		model::PlayerFiles player{};					   ///< files of the player model
+		model::PlayerConfig playerConfig{};				   ///< animation.cfg of the player model
+		std::optional<AttachRequest> attachRequest{};	   ///< attach a model to this tag or bone (handled by the menu view)
+		std::string playerSkin{};						   ///< skin name of the player model
+		bool isCharacter = false;						   ///< an ET character (.char) is loaded (the body is the main model)
+		std::string characterPath{};					   ///< the .char file
+		model::CharacterDef character{};				   ///< the parsed .char file
+		bool characterUndressed = false;				   ///< the undressed corpse model and skin are shown
+		model::History history{};						   ///< undo and redo of the main model's changes
+		std::optional<model::skeletal::Pose> copiedPose{}; ///< pose copied in the timeline
+
+		/**
+		 * The main model was changed by the interaction going on (a click, drag or text edit), so it becomes an
+		 * undo step (ImGuiView starts and ends the interactions)
+		 * @param label what changed ("Undo <label>")
+		 */
+		void edited(const std::string &label)
+		{
+			history.changed(label);
+		}
+
+		/**
+		 * Show a frame of the main model: pause, and play from the whole frame range if the frame is outside the
+		 * played one
+		 * @param frame frame number (clamped)
+		 */
+		void showFrame(int frame)
+		{
+			if (!model || !model->hasFrames())
+			{
+				return;
+			}
+			frame = std::clamp(frame, 0, model->numFrames() - 1);
+			playback.pause();
+			if (frame < std::min(playback.first(), playback.last()) || frame > std::max(playback.first(), playback.last()))
+			{
+				playback.setRange(0, model->numFrames() - 1, playback.framesPerSecond(), playback.loop);
+			}
+			playback.seek(frame);
+			model->currentFrame = frame;
+		}
+
+		/**
+		 * The main model's frame count changed (frame edits, undo): keep the playback range, the shown frame and the
+		 * timeline selection inside the frames
+		 */
+		void framesChanged()
+		{
+			if (!model)
+			{
+				return;
+			}
+			const int last = model->numFrames() - 1;
+			if (std::max(playback.first(), playback.last()) > last)
+			{
+				playback.setRange(0, std::max(last, 0), playback.framesPerSecond(), playback.loop);
+			}
+			if (view.selectionLast > last)
+			{
+				view.selectionFirst = view.selectionLast = -1;
+			}
+			if (model->currentFrame != FRAME_BIND_POSE && last >= 0)
+			{
+				showFrame(model->currentFrame);
+			}
+		}
+
+		/**
+		 * Select a bone of the main model for posing with the gizmo, pausing the playback on a whole frame
+		 * @param bone bone index, -1 deselects
+		 */
+		void selectBone(int bone)
+		{
+			view.selectedBone = bone;
+			view.editTarget = bone >= 0 ? EditTarget::Bone : EditTarget::None;
+			if (bone >= 0)
+			{
+				view.gizmoMode = view.gizmoMode == GizmoMode::Scale ? GizmoMode::Rotate : view.gizmoMode;
+				view.drawSkeleton = true;
+				playback.pause();
+				playback.seek(playback.frame());
+			}
+		}
 
 		/**
 		 * no copy for singletons
@@ -263,6 +359,8 @@ namespace mt {
 			view.lodLevel = 0;
 			view.selectedHitbox = -1;
 			view.selectedTag = -1;
+			view.selectedBone = -1;
+			view.selectionFirst = view.selectionLast = -1;
 			view.editTarget = EditTarget::None;
 			frameCamera = true;
 			resetPlayback();
@@ -358,6 +456,7 @@ namespace mt {
 		 */
 		void closeModels()
 		{
+			history.clear();
 			model = nullptr;
 			modelPath.clear();
 			textures.clear();

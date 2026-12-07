@@ -1,4 +1,6 @@
 #include "model_gltf.h"
+
+#include <optional>
 #include "image.h"
 #include "measure.h"
 #include "scene_import.h"
@@ -42,6 +44,22 @@ namespace mt::model {
 			return nullptr;
 		}
 
+		/*! A JSON number (or a bool as 0 / 1), nullopt for anything else */
+		std::optional<double> extraNumber(const tg3_value *value)
+		{
+			if (!value)
+			{
+				return std::nullopt;
+			}
+			switch (value->type)
+			{
+			case TG3_VALUE_REAL: return value->real_val;
+			case TG3_VALUE_INT: return double(value->int_val);
+			case TG3_VALUE_BOOL: return value->bool_val ? 1.0 : 0.0;
+			default: return std::nullopt;
+			}
+		}
+
 		/*! A member of a JSON object, nullptr if it is not there */
 		const tg3_value *member(const tg3_value *object, const char *key)
 		{
@@ -66,6 +84,28 @@ namespace mt::model {
 				return value->real_val;
 			}
 			return fallback;
+		}
+
+		/**
+		 * Torso settings of a joint node from its extras (Blender writes a pose bone's custom properties there with
+		 * "Include > Custom Properties"; those on the bone data are not exported): "torsoWeight": 0..1,
+		 * "torsoParent": true
+		 */
+		void readTorsoExtras(const tg3_node &node, import::Node &joint)
+		{
+			const tg3_value *extras = node.ext.extras;
+			if (const auto weight = extraNumber(member(extras, "torsoWeight")))
+			{
+				if (*weight < 0.0 || *weight > 1.0)
+				{
+					throw mt_ex("Bone " + joint.name + " has a torso weight outside 0..1 in its extras: " + std::to_string(*weight));
+				}
+				joint.torsoWeight = float(*weight);
+			}
+			if (const auto parent = extraNumber(member(extras, "torsoParent")))
+			{
+				joint.torsoParent = *parent != 0.0;
+			}
 		}
 
 		/*! Element of a JSON number array, fallback if it is not there */
@@ -495,6 +535,7 @@ namespace mt::model {
 			void collectJoints()
 			{
 				std::vector<bool> used(gltf.nodes_count, false);
+				std::vector<bool> skinJoint(gltf.nodes_count, false);
 				auto markWithParents = [&](int node) {
 					for (int current = node; current >= 0; current = parents[current])
 					{
@@ -530,6 +571,7 @@ namespace mt::model {
 								throw mt_ex("Invalid skin joint: " + std::to_string(joint));
 							}
 							markWithParents(joint);
+							skinJoint[size_t(joint)] = true;
 						}
 					}
 					else if (source.mesh >= 0)
@@ -552,6 +594,7 @@ namespace mt::model {
 						joint.name = "node" + std::to_string(node);
 					}
 					joint.bind = restWorld[node];
+					readTorsoExtras(gltf.nodes[node], joint);
 					for (int parent = parents[node]; parent >= 0; parent = parents[parent])
 					{
 						auto found = nodeIndex.find(parent);
@@ -565,9 +608,17 @@ namespace mt::model {
 					nodeIndex[node] = int(target.nodes.size());
 					if (import::isTagName(joint.name))
 					{
+						// A tag node that is no skin joint (a Blender empty parented to a bone) is no bone in the file
+						joint.boneTag = !skinJoint[size_t(node)] && gltf.nodes[node].mesh < 0;
 						target.tags.push_back(int(target.nodes.size()));
 					}
 					target.nodes.push_back(joint);
+				}
+
+				std::vector<glm::mat4> rest;
+				for (const auto &joint : target.nodes)
+				{
+					rest.push_back(joint.bind);
 				}
 
 				// Skinned bones bind at the inverse of their inverse bind matrix. The matrices are in the space of the
@@ -609,6 +660,8 @@ namespace mt::model {
 						target.nodes[found->second].bind = meshWorld * glm::inverse(inverseBind);
 					}
 				}
+
+				import::placeBoneTags(target, rest);
 			}
 
 			template<typename T>
@@ -722,12 +775,14 @@ namespace mt::model {
 					import::Animation sequence;
 					sequence.name = name;
 					sequence.startFrame = target.numFrames;
-					sequence.numFrames = int(std::lround(duration * import::DEFAULT_FPS)) + 1;
-					sequence.fps = import::DEFAULT_FPS;
+					// Every frame from the start to the end of the longest channel, both included
+					const int fps = import::sampleRate() > 0 ? import::sampleRate() : import::DEFAULT_FPS;
+					sequence.numFrames = int(std::lround(duration * fps)) + 1;
+					sequence.fps = fps;
 
 					for (int frame = 0; frame < sequence.numFrames; frame++)
 					{
-						const float time = float(frame) / float(import::DEFAULT_FPS);
+						const float time = float(frame) / float(fps);
 						std::vector<TRS> local = rest;
 
 						for (const auto &channel : channels)
