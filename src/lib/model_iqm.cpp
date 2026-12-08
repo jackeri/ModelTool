@@ -1,10 +1,19 @@
 #include "model_iqm.h"
 #include "skeletal_model.h"
+#include "skeletal_tools.h"
+#include "model_export.h"
 #include "binary_reader.h"
+#include "binary_writer.h"
 #include "normals.h"
+#include "scene_import.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <limits>
+#include <map>
 
 namespace mt::model {
 	using namespace mt::model::skeletal;
@@ -225,6 +234,7 @@ namespace mt::model {
 			Joint joint;
 			joint.name = text.get(source.name);
 			joint.parentId = source.parent < 0 ? -1 : source.parent;
+			joint.asTag = import::isTagName(joint.name); // IQM has no tags: games find them as joints by name
 			joint.location = glm::vec3{source.translate[0], source.translate[1], source.translate[2]};
 			joint.rotation = toQuat(source.rotate);
 
@@ -447,5 +457,404 @@ namespace mt::model {
 		}
 
 		return model.release();
+	}
+
+	namespace {
+		/*! the null separated text block, offset 0 is the empty string */
+		class TextWriter {
+		  public:
+			uint32_t add(const std::string &value)
+			{
+				if (value.empty())
+				{
+					return 0;
+				}
+				auto found = offsets.find(value);
+				if (found != offsets.end())
+				{
+					return found->second;
+				}
+				const auto offset = uint32_t(text.size());
+				text.insert(text.end(), value.begin(), value.end());
+				text.push_back('\0');
+				offsets[value] = offset;
+				return offset;
+			}
+
+			std::vector<char> text{'\0'};
+
+		  private:
+			std::map<std::string, uint32_t> offsets{};
+		};
+
+		Point localPoint(const Point &pose, const Point *parent)
+		{
+			if (!parent)
+			{
+				return pose;
+			}
+			const glm::quat inverse = glm::inverse(parent->rotation);
+			return {inverse * (pose.location - parent->location), glm::normalize(inverse * pose.rotation)};
+		}
+
+		/*! weights in bytes that add up to 255 (largest remainders get the rest) */
+		std::array<uint8_t, 4> byteWeights(const std::array<float, 4> &weights)
+		{
+			std::array<uint8_t, 4> out{};
+			std::array<float, 4> remainder{};
+			int total = 0;
+			for (size_t i = 0; i < 4; i++)
+			{
+				const float scaled = weights[i] * 255.0f;
+				out[i] = uint8_t(std::floor(scaled));
+				remainder[i] = scaled - std::floor(scaled);
+				total += out[i];
+			}
+			while (total < 255 && weights[0] > 0.0f)
+			{
+				size_t best = 0;
+				for (size_t i = 1; i < 4; i++)
+				{
+					if (weights[i] > 0.0f && remainder[i] > remainder[best])
+					{
+						best = i;
+					}
+				}
+				out[best]++;
+				remainder[best] = -1.0f;
+				total++;
+			}
+			return out;
+		}
+	}
+
+	std::vector<byte> encodeIQM(const Model &source, const IqmOptions &options)
+	{
+		auto prepared = prepareForExport(source);
+		auto *model = dynamic_cast<SkeletalModel *>(prepared.get());
+		if (!model)
+		{
+			throw mt_ex("IQM needs a skeletal model");
+		}
+		if (!model->hasBindPose)
+		{
+			if (!model->hasFrames())
+			{
+				throw mt_ex("The model has no bind pose and no frames");
+			}
+			bakeBindPose(*model, 0);
+		}
+		const int numFrames = model->numFrames();
+		const size_t numBones = model->joints.size();
+		const size_t numJoints = numBones + model->tags.size();
+		if (numJoints > 256)
+		{
+			throw mt_ex("IQM byte joint indices allow 256 joints, the model has " + std::to_string(numJoints) + " (bones and tags)");
+		}
+		if (numFrames > 0 && int(model->bounds.size()) != numFrames)
+		{
+			calculateBounds(*model);
+		}
+
+		TextWriter text{};
+		iqmHeader_t header{};
+		std::memcpy(header.magic, IQM_MAGIC, sizeof(IQM_MAGIC));
+		header.version = IQM_VERSION;
+
+		// joints: the bones' bind pose relative to the parent, then the tags on their bones
+		std::vector<iqmJoint_t> joints{};
+		std::vector<int> parents{};
+		auto addJoint = [&](const std::string &name, int parent, const Point &local) {
+			iqmJoint_t joint{};
+			joint.name = text.add(name);
+			joint.parent = parent;
+			joint.translate[0] = local.location.x;
+			joint.translate[1] = local.location.y;
+			joint.translate[2] = local.location.z;
+			const glm::quat q = glm::normalize(local.rotation);
+			joint.rotate[0] = q.x;
+			joint.rotate[1] = q.y;
+			joint.rotate[2] = q.z;
+			joint.rotate[3] = q.w;
+			joint.scale[0] = joint.scale[1] = joint.scale[2] = 1.0f;
+			joints.push_back(joint);
+			parents.push_back(parent);
+		};
+		for (const auto &joint : model->joints)
+		{
+			const Point *parent = joint.parentId >= 0 ? &static_cast<const Point &>(model->joints[size_t(joint.parentId)]) : nullptr;
+			addJoint(joint.name, joint.parentId, localPoint(joint, parent));
+		}
+		for (const auto &tag : model->tags)
+		{
+			if (tag.parentBone < 0 || tag.parentBone >= int(numBones))
+			{
+				throw mt_ex("The tag " + tag.name + " is on no bone");
+			}
+			addJoint(tag.name, tag.parentBone, tag);
+		}
+
+		// vertices: bind pose positions and normals, the 4 strongest weights
+		std::vector<float> positions{}, texCoords{}, normals{}, floatWeights{};
+		std::vector<uint8_t> blendIndexes{}, blendWeights{};
+		std::vector<iqmMesh_t> meshes{};
+		std::vector<iqmTriangle_t> triangles{};
+		for (auto &mesh : model->meshes)
+		{
+			const bool missingNormals = std::any_of(mesh.vertices.begin(), mesh.vertices.end(),
+													[](const SkeletalVertex &v) { return glm::length(v.bindNormal) < 1e-6f; });
+			if (missingNormals)
+			{
+				calculateNormals(*model, mesh, FRAME_BIND_POSE);
+			}
+			iqmMesh_t out{};
+			out.name = text.add(mesh.name);
+			out.material = text.add(mesh.materialName);
+			out.first_vertex = uint32_t(positions.size() / 3);
+			out.num_vertexes = uint32_t(mesh.vertices.size());
+			out.first_triangle = uint32_t(triangles.size());
+			out.num_triangles = uint32_t(mesh.tris.size());
+			for (const auto &vert : mesh.vertices)
+			{
+				const glm::vec3 pos = posedVertex(*model, mesh, vert, FRAME_BIND_POSE);
+				const glm::vec3 normal = glm::normalize(vert.bindNormal);
+				positions.insert(positions.end(), {pos.x, pos.y, pos.z});
+				texCoords.insert(texCoords.end(), {vert.tex.x, vert.tex.y});
+				normals.insert(normals.end(), {normal.x, normal.y, normal.z});
+
+				std::vector<std::pair<float, int>> influences{};
+				for (int i = 0; i < vert.weightCount; i++)
+				{
+					const auto &weight = mesh.weights[size_t(vert.startWeight + i)];
+					influences.emplace_back(weight.bias, weight.jointId);
+				}
+				std::sort(influences.begin(), influences.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+				influences.resize(std::min<size_t>(influences.size(), 4));
+				float total = 0.0f;
+				for (const auto &influence : influences)
+				{
+					total += influence.first;
+				}
+				std::array<float, 4> weights{};
+				std::array<uint8_t, 4> indexes{};
+				for (size_t i = 0; i < influences.size() && total > 0.0f; i++)
+				{
+					weights[i] = influences[i].first / total;
+					indexes[i] = uint8_t(influences[i].second);
+				}
+				blendIndexes.insert(blendIndexes.end(), indexes.begin(), indexes.end());
+				if (options.floatWeights)
+				{
+					floatWeights.insert(floatWeights.end(), weights.begin(), weights.end());
+				}
+				else
+				{
+					const auto bytes = byteWeights(weights);
+					blendWeights.insert(blendWeights.end(), bytes.begin(), bytes.end());
+				}
+			}
+			for (const auto &tri : mesh.tris)
+			{
+				triangles.push_back(
+					{{out.first_vertex + uint32_t(tri.x), out.first_vertex + uint32_t(tri.y), out.first_vertex + uint32_t(tri.z)}});
+			}
+			meshes.push_back(out);
+		}
+		const auto numVertexes = uint32_t(positions.size() / 3);
+
+		// poses: every frame relative to the parent, 10 channels, the changing ones quantized to 16 bits
+		std::vector<std::vector<std::array<float, 10>>> channels(numJoints, std::vector<std::array<float, 10>>(size_t(numFrames)));
+		for (size_t j = 0; j < numJoints; j++)
+		{
+			glm::quat previous{1, 0, 0, 0};
+			for (int f = 0; f < numFrames; f++)
+			{
+				Point local{};
+				if (j < numBones)
+				{
+					const auto &joint = model->joints[j];
+					const Point *parent = joint.parentId >= 0 ? &model->joints[size_t(joint.parentId)].frames[size_t(f)] : nullptr;
+					local = localPoint(joint.frames[size_t(f)], parent);
+				}
+				else
+				{
+					local = model->tags[j - numBones];
+				}
+				glm::quat q = glm::normalize(local.rotation);
+				if (glm::dot(q, previous) < 0.0f)
+				{
+					q = -q; // no sign flips between frames: smaller ranges, interpolation the short way
+				}
+				previous = q;
+				channels[j][size_t(f)] = {local.location.x, local.location.y, local.location.z, q.x, q.y, q.z, q.w, 1.0f, 1.0f, 1.0f};
+			}
+		}
+		std::vector<iqmPose_t> poses{};
+		for (size_t j = 0; j < numJoints && numFrames > 0; j++)
+		{
+			iqmPose_t pose{};
+			pose.parent = parents[j];
+			for (int c = 0; c < 10; c++)
+			{
+				float low = std::numeric_limits<float>::max();
+				float high = std::numeric_limits<float>::lowest();
+				for (int f = 0; f < numFrames; f++)
+				{
+					low = std::min(low, channels[j][size_t(f)][size_t(c)]);
+					high = std::max(high, channels[j][size_t(f)][size_t(c)]);
+				}
+				pose.channeloffset[c] = low;
+				pose.channelscale[c] = 0.0f;
+				if (high - low > 1e-7f)
+				{
+					pose.mask |= 1u << unsigned(c);
+					pose.channelscale[c] = (high - low) / 65535.0f;
+				}
+			}
+			poses.push_back(pose);
+		}
+		std::vector<uint16_t> frameData{};
+		for (int f = 0; f < numFrames; f++)
+		{
+			for (size_t j = 0; j < poses.size(); j++)
+			{
+				const auto &pose = poses[j];
+				for (int c = 0; c < 10; c++)
+				{
+					if (pose.mask & (1u << unsigned(c)))
+					{
+						const float value = (channels[j][size_t(f)][size_t(c)] - pose.channeloffset[c]) / pose.channelscale[c];
+						frameData.push_back(uint16_t(std::clamp(std::lround(value), 0l, 65535l)));
+					}
+				}
+			}
+		}
+		uint32_t frameChannels = 0;
+		for (const auto &pose : poses)
+		{
+			for (int c = 0; c < 10; c++)
+			{
+				frameChannels += (pose.mask >> unsigned(c)) & 1u;
+			}
+		}
+
+		std::vector<iqmAnim_t> anims{};
+		for (const auto &animation : model->animations)
+		{
+			if (animation.startFrame < 0 || animation.numFrames <= 0 || animation.startFrame + animation.numFrames > numFrames)
+			{
+				continue;
+			}
+			iqmAnim_t anim{};
+			anim.name = text.add(animation.name);
+			anim.first_frame = uint32_t(animation.startFrame);
+			anim.num_frames = uint32_t(animation.numFrames);
+			anim.framerate = float(animation.fps);
+			anim.flags = animation.loop ? IQM_LOOP : 0u;
+			anims.push_back(anim);
+		}
+
+		std::vector<iqmBounds_t> bounds{};
+		for (int f = 0; f < numFrames; f++)
+		{
+			const auto &b = model->bounds[size_t(f)];
+			iqmBounds_t out{};
+			for (int i = 0; i < 3; i++)
+			{
+				out.bbmin[i] = b.min[i];
+				out.bbmax[i] = b.max[i];
+			}
+			const glm::vec2 xy = glm::max(glm::abs(glm::vec2(b.min)), glm::abs(glm::vec2(b.max)));
+			out.xyradius = glm::length(xy);
+			out.radius = glm::length(glm::max(glm::abs(b.min), glm::abs(b.max)));
+			bounds.push_back(out);
+		}
+
+		// layout: header, text, meshes, vertex arrays, vertex data, triangles, joints, poses, anims, frames, bounds
+		while (text.text.size() % 4 != 0)
+		{
+			text.text.push_back('\0');
+		}
+		mt::io::BinaryWriter out{};
+		out.write(header);
+		header.num_text = uint32_t(text.text.size());
+		header.ofs_text = uint32_t(out.tell());
+		out.writeArray(text.text);
+		header.num_meshes = uint32_t(meshes.size());
+		header.ofs_meshes = uint32_t(out.tell());
+		out.writeArray(meshes);
+
+		std::vector<iqmVertexArray_t> arrays{
+			{IQM_POSITION, 0, IQM_FLOAT, 3, 0},
+			{IQM_TEXCOORD, 0, IQM_FLOAT, 2, 0},
+			{IQM_NORMAL, 0, IQM_FLOAT, 3, 0},
+		};
+		if (numBones > 0)
+		{
+			arrays.push_back({IQM_BLENDINDEXES, 0, IQM_UBYTE, 4, 0});
+			arrays.push_back({IQM_BLENDWEIGHTS, 0, options.floatWeights ? uint32_t(IQM_FLOAT) : uint32_t(IQM_UBYTE), 4, 0});
+		}
+		header.num_vertexarrays = uint32_t(arrays.size());
+		header.num_vertexes = numVertexes;
+		header.ofs_vertexarrays = uint32_t(out.tell());
+		const int32_t arraysAt = out.tell();
+		out.writeArray(arrays);
+		auto place = [&](size_t index, const auto &values) {
+			arrays[index].offset = uint32_t(out.tell());
+			out.writeArray(values);
+		};
+		place(0, positions);
+		place(1, texCoords);
+		place(2, normals);
+		if (numBones > 0)
+		{
+			place(3, blendIndexes);
+			if (options.floatWeights)
+			{
+				place(4, floatWeights);
+			}
+			else
+			{
+				place(4, blendWeights);
+			}
+		}
+		for (size_t i = 0; i < arrays.size(); i++)
+		{
+			out.patch(arraysAt + int32_t(i * sizeof(iqmVertexArray_t)), arrays[i]);
+		}
+
+		header.num_triangles = uint32_t(triangles.size());
+		header.ofs_triangles = uint32_t(out.tell());
+		out.writeArray(triangles);
+		header.num_joints = uint32_t(joints.size());
+		header.ofs_joints = uint32_t(out.tell());
+		out.writeArray(joints);
+		header.num_poses = uint32_t(poses.size());
+		header.ofs_poses = uint32_t(out.tell());
+		out.writeArray(poses);
+		header.num_anims = uint32_t(anims.size());
+		header.ofs_anims = uint32_t(out.tell());
+		out.writeArray(anims);
+		header.num_frames = uint32_t(numFrames);
+		header.num_framechannels = frameChannels;
+		header.ofs_frames = uint32_t(out.tell());
+		out.writeArray(frameData);
+		while (out.tell() % 4 != 0)
+		{
+			out.write(uint8_t(0));
+		}
+		if (!bounds.empty())
+		{
+			header.ofs_bounds = uint32_t(out.tell());
+			out.writeArray(bounds);
+		}
+		header.filesize = uint32_t(out.tell());
+		out.patch(0, header);
+		return out.data;
+	}
+
+	void writeIQM(const Model &model, const std::string &path)
+	{
+		mt::io::saveFile(path, encodeIQM(model));
 	}
 }

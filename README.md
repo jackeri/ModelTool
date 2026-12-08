@@ -23,10 +23,10 @@ It comes as a desktop application (`ModelTool`) and a command line tool (`mt`) b
 | MDM + MDX                    | yes  | yes   | ET skeletal mesh and animation                                                             |
 | MDS                          | yes  | yes   | RtCW skeletal model                                                                        |
 | MD5 (`.md5mesh`, `.md5anim`) | yes  | yes   |                                                                                            |
-| IQM                          | yes  |       |                                                                                            |
+| IQM                          | yes  | yes   | Mesh, bones, frames (16 bit poses), sequences, bounds; tags written as joints on their bone (games find IQM tags by joint name) and read back as tags; byte weights, at most 4 a vertex |
 | MS3D (MilkShape 3D)          | yes  | yes   | Mesh and animation, tags as tag bones, up to 4 weights per vertex                                                                         |
-| FBX, OBJ                     | yes  |       | Through ufbx. Nodes named `tag_*` are tags: an empty (Null) parented to a bone becomes a tag on its bone, a `tag_*` bone a bone used as a tag |
-| glTF, GLB                    | yes  | yes   | Read through tinygltf (meters to game units), with embedded images and colors, meshopt compression (`EXT_` / `KHR_meshopt_compression`), `KHR_mesh_quantization` and `KHR_texture_transform` (base color); written in meters with the attached models, skins, animations, textures. Draco is not read. Nodes named `tag_*` are tags: one outside the skin (a Blender empty parented to a bone) becomes a tag on its bone, a `tag_*` bone a bone used as a tag |
+| FBX, OBJ                     | yes  |       | Through ufbx. Nodes named `tag_*` are tags: an empty (Null) parented to a bone becomes a tag on its bone, a `tag_*` bone a bone used as a tag. The armature object (Null) above the bones is no bone |
+| glTF, GLB                    | yes  | yes   | Read through tinygltf (meters to game units), with embedded images and colors, meshopt compression (`EXT_` / `KHR_meshopt_compression`), `KHR_mesh_quantization` and `KHR_texture_transform` (base color); written in meters with the attached models, skins, animations, textures. Draco is not read. Animations keep their rate and frame numbers through their extras (`fps`, `firstFrame`, `frameCount`, `loop`; Blender's exported action properties `game_fps`, `source_first`, ... too), evenly spaced keys give their own rate, `mt convert --sequences file.aninc|.anim` gives them for files without (FBX). Nodes named `tag_*` are tags: one outside the skin (a Blender empty parented to a bone) becomes a tag on its bone, a `tag_*` bone a bone used as a tag. Only the skin's joints are bones, not the nodes above them (the armature object) |
 | STL                          |      | yes   | Binary or text                                                                             |
 | `.aninc`                     | yes  | yes   | Animation sequences (ET animation scripts)                                                 |
 | `.tag`                       | yes  | yes   | Tags file                                                                                  |
@@ -234,7 +234,7 @@ mt [--base folder]... <command> [options]
                                  gets the head and accessories too, other formats the body)
   list [folder]                  list the model files in the base folders and pk3 files
 
-  --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --right axis, --rotate x:d,y:d,z:d, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
+  --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --right axis, --rotate x:d,y:d,z:d, --move x,y,z, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
   --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --torso-weight bone=w, --torso-parent bone, --fps n, --bind-frame, --case-sensitive, --help, --version
 ```
@@ -279,7 +279,9 @@ than expected starts a frame earlier in Blender (a key on frame 0, or the export
 the glTF order and `<name>.aninc` in the same convert call writes them with the frame numbers of the written MDX.
 `--bind-frame` adds the bind pose after the last frame (after `--frames`), with a one frame sequence `bindpose`. `--rotate` adds turns
 around the X, Y and Z axes in degrees, in the given order (`--rotate x:90,z:180`), after `--forward` / `--up`. The
-turn is baked into the vertices, bones, frames, tags and hitboxes before `--pose` and the other edits.
+turn is baked into the vertices, bones, frames, tags and hitboxes before `--pose` and the other edits. `--move x,y,z`
+moves the model after the turns, in game units along the turned axes (repeatable, they add up; `--scale` does not
+change it).
 
 `--simplify 0.5` keeps half of the triangles of every mesh unless the shape changes more than 1 % of the mesh size
 first (`--simplify 0.3:0.02` allows 2 %); `--optimize-meshes` reorders the triangles and vertices for the GPU (the

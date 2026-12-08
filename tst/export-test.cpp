@@ -5,6 +5,7 @@
 #include "model_mdx.h"
 #include "model_md3.h"
 #include "model_md5.h"
+#include "model_iqm.h"
 #include "model_scripts.h"
 #include "model_stl.h"
 #include "model_export.h"
@@ -14,6 +15,7 @@
 #include "morph_model.h"
 #include "mt_path.h"
 
+#include <cstring>
 #include <filesystem>
 #include <limits>
 
@@ -233,6 +235,100 @@ TEST(ExportTest, md5RoundTrip)
 	{
 		EXPECT_LT(maxVertexDistance(pose(*bob, frame), pose(*loaded, frame)), 1e-3f) << "frame " << frame;
 	}
+}
+
+TEST(ExportTest, iqmRoundTrip)
+{
+	auto bob = loadBob();
+	bob->animations = {{"first", 0, 70, 24, true}, {"second", 70, 70, 30, false}};
+	for (bool floatWeights : {false, true})
+	{
+		IqmOptions options{};
+		options.floatWeights = floatWeights;
+		auto loaded = loadModel<SkeletalModel>(memoryFile("bob.iqm", encodeIQM(*bob, options)));
+		ASSERT_TRUE(loaded);
+		ASSERT_EQ(loaded->numFrames(), bob->numFrames());
+		ASSERT_EQ(loaded->joints.size(), bob->joints.size());
+		ASSERT_EQ(loaded->meshes.size(), bob->meshes.size());
+		EXPECT_EQ(loaded->meshes[0].materialName, "bob_body");
+		EXPECT_EQ(loaded->joints[1].name, bob->joints[1].name);
+		ASSERT_EQ(loaded->animations.size(), 2u);
+		EXPECT_EQ(loaded->animations[1].name, "second");
+		EXPECT_EQ(loaded->animations[1].startFrame, 70);
+		EXPECT_EQ(loaded->animations[1].fps, 30);
+		EXPECT_TRUE(loaded->animations[0].loop);
+		EXPECT_FALSE(loaded->animations[1].loop);
+		ASSERT_EQ(loaded->bounds.size(), size_t(bob->numFrames()));
+
+		// 16 bit poses; byte weights are within 1/255
+		const float tolerance = floatWeights ? 2e-3f : 2e-2f;
+		EXPECT_LT(maxVertexDistance(pose(*bob, FRAME_BIND_POSE), pose(*loaded, FRAME_BIND_POSE)), 1e-4f);
+		for (int frame : {0, 60, 139})
+		{
+			EXPECT_LT(maxVertexDistance(pose(*bob, frame), pose(*loaded, frame)), tolerance)
+				<< "frame " << frame << " float " << floatWeights;
+		}
+	}
+}
+
+TEST(ExportTest, iqmByteWeightsAddUpAndTagsBecomeJoints)
+{
+	// The mannequin has no bind pose (the first frame becomes it) and its tags are bone tags
+	auto mannequin = loadMannequin();
+	mannequin->firstExportFrame = 100;
+	mannequin->lastExportFrame = 109;
+	ASSERT_FALSE(mannequin->tags.empty());
+	const auto data = encodeIQM(*mannequin);
+	auto loaded = loadModel<SkeletalModel>(memoryFile("mannequin.iqm", data));
+	ASSERT_TRUE(loaded);
+	ASSERT_EQ(loaded->numFrames(), 10);
+	ASSERT_EQ(loaded->joints.size(), mannequin->joints.size() + mannequin->tags.size());
+	// MDM weights each have their own offset, IQM skins one bind position: exact in the frame that became the bind pose
+	EXPECT_LT(maxVertexDistance(pose(*mannequin, 100), pose(*loaded, 0)), 1e-3f);
+
+	// every tag: a joint on its bone, in every frame where the tag is
+	for (size_t t = 0; t < mannequin->tags.size(); t++)
+	{
+		const auto &tag = mannequin->tags[t];
+		const auto &joint = loaded->joints[mannequin->joints.size() + t];
+		EXPECT_EQ(joint.name, tag.name);
+		EXPECT_EQ(joint.parentId, tag.parentBone);
+		EXPECT_TRUE(joint.asTag) << tag.name; // read back as a tag
+		EXPECT_NE(findTag(pose(*loaded, 5), tag.name), nullptr) << tag.name;
+		const auto &bone = mannequin->joints[size_t(tag.parentBone)].frames[105];
+		const glm::vec3 place = bone.location + bone.rotation * tag.location;
+		EXPECT_LT(glm::distance(joint.frames[5].location, place), 2e-3f) << tag.name;
+		EXPECT_GT(std::abs(glm::dot(joint.frames[5].rotation, glm::normalize(bone.rotation * tag.rotation))), 0.9999f) << tag.name;
+	}
+
+	// the byte weights of every vertex add up to 255
+	uint32_t numVertexes = 0;
+	uint32_t numArrays = 0;
+	uint32_t ofsArrays = 0;
+	std::memcpy(&numArrays, data.data() + 16 + 4 * 7, 4);
+	std::memcpy(&numVertexes, data.data() + 16 + 4 * 8, 4);
+	std::memcpy(&ofsArrays, data.data() + 16 + 4 * 9, 4);
+	bool found = false;
+	for (uint32_t a = 0; a < numArrays; a++)
+	{
+		uint32_t array[5];
+		std::memcpy(array, data.data() + ofsArrays + a * 20, 20);
+		if (array[0] == 5) // blend weights
+		{
+			found = true;
+			EXPECT_EQ(array[2], 1u); // bytes
+			for (uint32_t v = 0; v < numVertexes; v++)
+			{
+				int sum = 0;
+				for (int i = 0; i < 4; i++)
+				{
+					sum += data[array[4] + v * 4 + uint32_t(i)];
+				}
+				EXPECT_EQ(sum, 255) << v;
+			}
+		}
+	}
+	EXPECT_TRUE(found);
 }
 
 TEST(ExportTest, md5FromModelWithoutBindPose)
@@ -500,7 +596,7 @@ TEST(ExportTest, registryWriters)
 	ASSERT_EQ(loaded->animations.size(), mannequin->animations.size());
 
 	auto writers = model::io::modelWriterExtensions();
-	for (const char *ext : {".md3", ".md5mesh", ".mdm", ".mds", ".mdx", ".stl", ".tag"})
+	for (const char *ext : {".iqm", ".md3", ".md5mesh", ".mdm", ".mds", ".mdx", ".stl", ".tag"})
 	{
 		ASSERT_NE(std::find(writers.begin(), writers.end(), ext), writers.end()) << ext;
 	}

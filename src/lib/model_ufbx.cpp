@@ -123,20 +123,13 @@ namespace mt::model {
 
 			void collectNodes()
 			{
-				// Joints and their parents up to the root
+				// Only the joints: the nodes above them (an armature null like Blender's) are no bones. Every node's frames
+				// are world transforms, so their transform is in the bones below already
 				std::vector<bool> used(scene->nodes.count, false);
 				for (size_t i = 0; i < scene->nodes.count; i++)
 				{
 					const ufbx_node *node = scene->nodes.data[i];
-					if (!usedAsJoint(node))
-					{
-						continue;
-					}
-
-					for (const ufbx_node *current = node; current && !current->is_root; current = current->parent)
-					{
-						used[current->typed_id] = true;
-					}
+					used[node->typed_id] = !node->is_root && usedAsJoint(node);
 				}
 
 				// Depth first from the root, so the parents come before the children
@@ -203,13 +196,13 @@ namespace mt::model {
 
 			void sampleAnimations()
 			{
-				const double fps = import::sampleRate() > 0				   ? double(import::sampleRate())
-								   : scene->settings.frames_per_second > 0 ? scene->settings.frames_per_second
-																		   : import::DEFAULT_FPS;
+				// FBX has one rate for the file; a sequence layout (mt convert --sequences) gives each take its own
+				const int fileRate = scene->settings.frames_per_second > 0 ? int(std::lround(scene->settings.frames_per_second)) : 0;
 
 				for (size_t s = 0; s < scene->anim_stacks.count; s++)
 				{
 					const ufbx_anim_stack *stack = scene->anim_stacks.data[s];
+					const double fps = double(import::animationRate(toString(stack->name), fileRate, import::DEFAULT_FPS));
 					const double length = std::max(stack->time_end - stack->time_begin, 0.0);
 					const int numFrames = int(std::lround(length * fps)) + 1;
 

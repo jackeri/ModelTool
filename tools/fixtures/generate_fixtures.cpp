@@ -719,8 +719,10 @@ namespace {
 	 * @param name node and geometry name
 	 * @param mesh mesh
 	 * @param takeFrames frames of the take (24 fps), 0 for none
+	 * @param skinned skin the mesh to a bone "Bone" (a LimbNode 1 unit up) under an "Armature" Null 2 units up, the
+	 * way Blender writes an armature object
 	 */
-	std::string fbxFile(const std::string &name, const FbxMesh &mesh, int takeFrames)
+	std::string fbxFile(const std::string &name, const FbxMesh &mesh, int takeFrames, bool skinned = false)
 	{
 		std::vector<double> vertices, normals, uvs;
 		std::vector<int> indices, uvIndices;
@@ -783,6 +785,33 @@ namespace {
 				  "\t\tMultiLayer: 0\n\t\tProperties70:  {\n\t\t}\n\t}\n";
 
 		std::string connections = "Connections:  {\n\tC: \"OO\",2000,0\n\tC: \"OO\",1000,2000\n\tC: \"OO\",3000,2000\n";
+		if (skinned)
+		{
+			text += "\tModel: 5000, \"Model::Armature\", \"Null\" {\n\t\tVersion: 232\n\t\tProperties70:  {\n"
+					"\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",0,0,2\n\t\t}\n\t}\n";
+			text += "\tNodeAttribute: 5002, \"NodeAttribute::Bone\", \"LimbNode\" {\n\t\tTypeFlags: \"Skeleton\"\n\t}\n";
+			text += "\tModel: 5001, \"Model::Bone\", \"LimbNode\" {\n\t\tVersion: 232\n\t\tProperties70:  {\n"
+					"\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",0,0,1\n\t\t}\n\t}\n";
+			text += "\tDeformer: 6000, \"Deformer::Skin\", \"Skin\" {\n\t\tVersion: 101\n\t\tLink_DeformAcuracy: 50\n\t}\n";
+			std::vector<int> indexes{};
+			std::vector<double> weights{};
+			for (size_t v = 0; v < mesh.positions.size(); v++)
+			{
+				indexes.push_back(int(v));
+				weights.push_back(1.0);
+			}
+			auto number = [](double value) { return fbxNumber(value); };
+			auto integer = [](int value) { return std::to_string(value); };
+			text += "\tDeformer: 6001, \"SubDeformer::Bone\", \"Cluster\" {\n\t\tVersion: 100\n";
+			text += "\t\tIndexes: " + fbxArray(indexes, integer) + "\n";
+			text += "\t\tWeights: " + fbxArray(weights, number) + "\n";
+			// Transform: the mesh in the bone's space at the bind (inverse(TransformLink) * the mesh at the origin);
+			// TransformLink: the bone at the bind (0, 0, 3)
+			text += "\t\tTransform: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,-3,1\n\t\t}\n";
+			text += "\t\tTransformLink: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,3,1\n\t\t}\n\t}\n";
+			connections += "\tC: \"OO\",5000,0\n\tC: \"OO\",5001,5000\n\tC: \"OO\",5002,5001\n"
+						   "\tC: \"OO\",6000,1000\n\tC: \"OO\",6001,6000\n\tC: \"OO\",5001,6001\n";
+		}
 		if (takeFrames > 0)
 		{
 			// A take with translation keys that stay at the same place
@@ -1626,6 +1655,7 @@ int main(int argc, char *argv[])
 		generateMs3d(data / "models/ms3d/test.ms3d");
 		writeText(data / "models/fbx/cube.fbx", fbxFile("Cube", fbxCube(), 0));
 		writeText(data / "models/fbx/cone.fbx", fbxFile("Cone", fbxCone(16), 24));
+		writeText(data / "models/fbx/skinned_cube.fbx", fbxFile("Cube", fbxCube(), 0, true));
 		generateRobot(data / "models/players/robot");
 		generateCharacter(data);
 		generateShaders(data);

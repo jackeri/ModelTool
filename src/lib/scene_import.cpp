@@ -6,6 +6,8 @@
 #include "et_armature.h"
 
 #include <glm/gtx/matrix_decompose.hpp>
+#include <algorithm>
+#include <cctype>
 #include <limits>
 
 namespace mt::model::import {
@@ -386,6 +388,7 @@ namespace mt::model::import {
 	Model *toModel(Scene &&scene)
 	{
 		checkFrames(scene);
+		layoutFrames(scene);
 		dropStillFrames(scene);
 
 		Conversion convert{scene.axisConversion, scene.unitScale};
@@ -403,6 +406,7 @@ namespace mt::model::import {
 			animation.startFrame = source.startFrame;
 			animation.numFrames = source.numFrames;
 			animation.fps = source.fps;
+			animation.loop = source.loop;
 			model->animations.push_back(animation);
 		}
 
@@ -413,6 +417,218 @@ namespace mt::model::import {
 
 	namespace {
 		int sampleRateSetting = 0;
+		std::vector<SequenceEntry> layoutSetting{};
+
+		bool sameName(const std::string &a, const std::string &b)
+		{
+			return a.size() == b.size()
+				   && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return std::tolower(x) == std::tolower(y); });
+		}
+
+		bool close(const glm::mat4 &a, const glm::mat4 &b)
+		{
+			for (int c = 0; c < 4; c++)
+			{
+				for (int r = 0; r < 4; r++)
+				{
+					if (std::abs(a[c][r] - b[c][r]) > 1e-4f * (1.0f + std::abs(a[c][r])))
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		/*! two frames of the scene hold the same pose */
+		bool samePose(const Scene &scene, int a, int b)
+		{
+			if (a == b)
+			{
+				return true;
+			}
+			for (const auto &node : scene.nodes)
+			{
+				if (!node.frames.empty() && !close(node.frames[size_t(a)], node.frames[size_t(b)]))
+				{
+					return false;
+				}
+			}
+			for (const auto &mesh : scene.meshes)
+			{
+				if (mesh.framePositions.empty())
+				{
+					continue;
+				}
+				const auto &pa = mesh.framePositions[size_t(a)];
+				const auto &pb = mesh.framePositions[size_t(b)];
+				for (size_t v = 0; v < pa.size(); v++)
+				{
+					if (glm::distance(pa[v], pb[v]) > 1e-4f * (1.0f + glm::length(pa[v])))
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		template<typename T>
+		void reorder(std::vector<T> &frames, const std::vector<int> &source)
+		{
+			if (frames.empty())
+			{
+				return;
+			}
+			std::vector<T> out{};
+			out.reserve(source.size());
+			for (int f : source)
+			{
+				out.push_back(frames[size_t(f)]);
+			}
+			frames = std::move(out);
+		}
+	}
+
+	const std::vector<SequenceEntry> &sequenceLayout()
+	{
+		return layoutSetting;
+	}
+
+	void setSequenceLayout(std::vector<SequenceEntry> layout)
+	{
+		layoutSetting = std::move(layout);
+	}
+
+	const SequenceEntry *findSequence(const std::string &name)
+	{
+		const auto bar = name.rfind('|');
+		const std::string tail = bar == std::string::npos ? name : name.substr(bar + 1);
+		for (const auto &entry : layoutSetting)
+		{
+			if (sameName(entry.name, name) || sameName(entry.name, tail))
+			{
+				return &entry;
+			}
+		}
+		return nullptr;
+	}
+
+	int animationRate(const std::string &name, int fileRate, int fallback)
+	{
+		if (sampleRate() > 0)
+		{
+			return sampleRate();
+		}
+		if (const auto *entry = findSequence(name); entry && entry->fps > 0)
+		{
+			return entry->fps;
+		}
+		return fileRate > 0 ? fileRate : fallback;
+	}
+
+	void layoutFrames(Scene &scene)
+	{
+		for (auto &animation : scene.animations)
+		{
+			if (const auto *entry = findSequence(animation.name))
+			{
+				animation.name = entry->name;
+				animation.firstFrame = entry->first;
+				animation.expectedFrames = entry->count;
+				animation.loop = entry->loop;
+			}
+		}
+		const bool placed
+			= std::any_of(scene.animations.begin(), scene.animations.end(), [](const Animation &a) { return a.firstFrame >= 0; });
+		if (!placed || scene.numFrames == 0)
+		{
+			return;
+		}
+
+		// the animations that fit first (by frame number), then the ones edited to another length
+		std::vector<size_t> order{};
+		for (size_t a = 0; a < scene.animations.size(); a++)
+		{
+			if (scene.animations[a].firstFrame >= 0)
+			{
+				order.push_back(a);
+			}
+		}
+		auto fits = [&](const Animation &a) { return a.expectedFrames < 0 || a.expectedFrames == a.numFrames; };
+		std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) {
+			const auto &a = scene.animations[x];
+			const auto &b = scene.animations[y];
+			if (fits(a) != fits(b))
+			{
+				return fits(a);
+			}
+			return a.firstFrame < b.firstFrame;
+		});
+
+		std::vector<int> source{}; // new frame -> frame in the scene now, -1 free
+		std::vector<int> start(scene.animations.size(), -1);
+		for (size_t a : order)
+		{
+			const auto &animation = scene.animations[a];
+			if (!fits(animation))
+			{
+				continue;
+			}
+			bool free = true;
+			for (int k = 0; k < animation.numFrames && free; k++)
+			{
+				const size_t slot = size_t(animation.firstFrame + k);
+				free = slot >= source.size() || source[slot] < 0 || samePose(scene, source[slot], animation.startFrame + k);
+			}
+			if (!free)
+			{
+				continue;
+			}
+			source.resize(std::max(source.size(), size_t(animation.firstFrame + animation.numFrames)), -1);
+			for (int k = 0; k < animation.numFrames; k++)
+			{
+				source[size_t(animation.firstFrame + k)] = animation.startFrame + k;
+			}
+			start[a] = animation.firstFrame;
+		}
+		// the rest after them
+		for (size_t a = 0; a < scene.animations.size(); a++)
+		{
+			if (start[a] >= 0)
+			{
+				continue;
+			}
+			const auto &animation = scene.animations[a];
+			start[a] = int(source.size());
+			for (int k = 0; k < animation.numFrames; k++)
+			{
+				source.push_back(animation.startFrame + k);
+			}
+		}
+		// frames in no animation: the pose before (the first one at the start)
+		const auto firstUsed = std::find_if(source.begin(), source.end(), [](int f) { return f >= 0; });
+		int previous = firstUsed == source.end() ? 0 : *firstUsed;
+		for (auto &f : source)
+		{
+			f = f < 0 ? previous : f;
+			previous = f;
+		}
+
+		for (auto &node : scene.nodes)
+		{
+			reorder(node.frames, source);
+		}
+		for (auto &mesh : scene.meshes)
+		{
+			reorder(mesh.framePositions, source);
+			reorder(mesh.frameNormals, source);
+		}
+		scene.numFrames = int(source.size());
+		for (size_t a = 0; a < scene.animations.size(); a++)
+		{
+			scene.animations[a].startFrame = start[a];
+		}
 	}
 
 	int sampleRate()

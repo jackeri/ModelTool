@@ -9,6 +9,7 @@
 #include <meshoptimizer.h>
 
 #include <algorithm>
+#include <limits>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -106,6 +107,84 @@ namespace mt::model {
 			{
 				joint.torsoParent = *parent != 0.0;
 			}
+		}
+
+		/**
+		 * The game data of an animation in its extras: ModelTool writes fps, firstFrame, frameCount and loop; Blender
+		 * writes an action's custom properties (retrace's make_blend.py: game_fps, source_first, source_count,
+		 * loop_frames) when its glTF export includes them
+		 */
+		void readSequenceExtras(const tg3_value *extras, import::Animation &sequence)
+		{
+			auto first = [&](const char *a, const char *b) {
+				const auto value = extraNumber(member(extras, a));
+				return value ? value : extraNumber(member(extras, b));
+			};
+			if (const auto fps = first("fps", "game_fps"); fps && *fps >= 1.0 && *fps <= 1000.0)
+			{
+				sequence.fps = int(std::lround(*fps));
+			}
+			if (const auto frame = first("firstFrame", "source_first"); frame && *frame >= 0.0)
+			{
+				sequence.firstFrame = int(std::lround(*frame));
+			}
+			if (const auto count = first("frameCount", "source_count"); count && *count >= 1.0)
+			{
+				sequence.expectedFrames = int(std::lround(*count));
+			}
+			if (const auto loop = extraNumber(member(extras, "loop")))
+			{
+				sequence.loop = *loop != 0.0;
+			}
+			else if (const auto loopFrames = extraNumber(member(extras, "loop_frames")))
+			{
+				sequence.loop = *loopFrames > 0.0;
+			}
+		}
+
+		/**
+		 * Rate of evenly spaced keys: when every channel is linear or step, at least 3 key times, all on one step whose rate
+		 * is a whole number of frames a second (1..1000), sampling at that rate gives exactly the keys
+		 * @return the rate, 0 when the keys do not give one
+		 */
+		template<typename Channels>
+		int keyRate(const Channels &channels)
+		{
+			std::vector<double> times{};
+			for (const auto &channel : channels)
+			{
+				if (channel.cubic)
+				{
+					return 0;
+				}
+				times.insert(times.end(), channel.times.begin(), channel.times.end());
+			}
+			std::sort(times.begin(), times.end());
+			times.erase(std::unique(times.begin(), times.end(), [](double a, double b) { return std::abs(a - b) < 1e-5; }), times.end());
+			if (times.size() < 3)
+			{
+				return 0;
+			}
+			double step = std::numeric_limits<double>::max();
+			for (size_t i = 1; i < times.size(); i++)
+			{
+				step = std::min(step, times[i] - times[i - 1]);
+			}
+			const double rate = 1.0 / step;
+			const double whole = std::round(rate);
+			if (whole < 1.0 || whole > 1000.0 || std::abs(rate - whole) > 1e-3 * whole)
+			{
+				return 0;
+			}
+			for (double time : times)
+			{
+				const double frames = time * whole;
+				if (std::abs(frames - std::round(frames)) > 1e-3)
+				{
+					return 0;
+				}
+			}
+			return int(whole);
 		}
 
 		/*! Element of a JSON number array, fallback if it is not there */
@@ -534,21 +613,18 @@ namespace mt::model {
 
 			void collectJoints()
 			{
+				// Bones: skin joints, tags and (skinned scenes) the nodes of rigid meshes. The nodes above them (the
+				// scene root, Blender's armature object) are no bones: every node's frames are world transforms, so
+				// their transform is in the bones below already
 				std::vector<bool> used(gltf.nodes_count, false);
 				std::vector<bool> skinJoint(gltf.nodes_count, false);
-				auto markWithParents = [&](int node) {
-					for (int current = node; current >= 0; current = parents[current])
-					{
-						used[current] = true;
-					}
-				};
 
 				for (int node : order)
 				{
 					const auto &source = gltf.nodes[node];
 					if (import::isTagName(str(source.name)))
 					{
-						markWithParents(node);
+						used[size_t(node)] = true;
 					}
 
 					if (!target.skinned)
@@ -570,13 +646,13 @@ namespace mt::model {
 							{
 								throw mt_ex("Invalid skin joint: " + std::to_string(joint));
 							}
-							markWithParents(joint);
+							used[size_t(joint)] = true;
 							skinJoint[size_t(joint)] = true;
 						}
 					}
 					else if (source.mesh >= 0)
 					{
-						markWithParents(node);
+						used[size_t(node)] = true;
 					}
 				}
 
@@ -775,8 +851,10 @@ namespace mt::model {
 					import::Animation sequence;
 					sequence.name = name;
 					sequence.startFrame = target.numFrames;
+					readSequenceExtras(animation.ext.extras, sequence);
 					// Every frame from the start to the end of the longest channel, both included
-					const int fps = import::sampleRate() > 0 ? import::sampleRate() : import::DEFAULT_FPS;
+					const int fileRate = sequence.fps > 0 ? sequence.fps : keyRate(channels);
+					const int fps = import::animationRate(name, fileRate, import::DEFAULT_FPS);
 					sequence.numFrames = int(std::lround(duration * fps)) + 1;
 					sequence.fps = fps;
 

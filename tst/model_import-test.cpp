@@ -210,6 +210,37 @@ namespace {
 	}
 
 	/*!
+	 * skinnedGltf under an "Armature" node, the way Blender writes an armature object: the bones and the mesh are its
+	 * children, it sits 1 m up (glTF y) and moves 1 m further up in the animation
+	 */
+	std::string armatureNodeGltf()
+	{
+		GltfBuffers buffers;
+		int positions = buffers.floats({0, 0, 0, 2, 0, 0, 1, 1, 0}, "VEC3", 3);
+		int joints = buffers.bytes({0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0}, "VEC4", 4);
+		int weights = buffers.floats({1, 0, 0, 0, 1, 0, 0, 0, 0.5f, 0.5f, 0, 0}, "VEC4", 4);
+		int indices = buffers.indices({0, 1, 2});
+		int inverseBind
+			= buffers.floats({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1}, "MAT4", 16);
+		int times = buffers.floats({0, 1}, "SCALAR", 1);
+		int rotations = buffers.floats({0, 0, 0, 1, 0, 0.70710678f, 0, 0.70710678f}, "VEC4", 4);
+		int lifts = buffers.floats({0, 1, 0, 0, 2, 0}, "VEC3", 3);
+
+		return "{\"asset\": {\"version\": \"2.0\"}, \"scene\": 0, \"scenes\": [{\"nodes\": [3]}],"
+			   "\"nodes\": [{\"name\": \"root\", \"children\": [1]}, {\"name\": \"arm\", \"translation\": [1, 0, 0]}, {\"name\": \"body\", "
+			   "\"mesh\": 0, \"skin\": 0}, {\"name\": \"Armature\", \"translation\": [0, 1, 0], \"children\": [0, 2]}],"
+			   "\"skins\": [{\"joints\": [0, 1], \"inverseBindMatrices\": "
+			   + std::to_string(inverseBind) + "}]," + "\"meshes\": [{\"name\": \"body\", \"primitives\": [{\"attributes\": {\"POSITION\": "
+			   + std::to_string(positions) + ", \"JOINTS_0\": " + std::to_string(joints) + ", \"WEIGHTS_0\": " + std::to_string(weights)
+			   + "}, \"indices\": " + std::to_string(indices) + "}]}],"
+			   + "\"animations\": [{\"name\": \"bend\", \"samplers\": [{\"input\": " + std::to_string(times) + ", \"output\": "
+			   + std::to_string(rotations) + "}, {\"input\": " + std::to_string(times) + ", \"output\": " + std::to_string(lifts)
+			   + "}], \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 1, \"path\": \"rotation\"}}, {\"sampler\": 1, "
+				 "\"target\": {\"node\": 3, \"path\": \"translation\"}}]}],"
+			   + buffers.json() + "}";
+	}
+
+	/*!
 	 * The two bones of skinnedGltf with three tag nodes on the arm: tag_weapon is an empty (no skin joint, turned 90
 	 * degrees around y), tag_bone a bone of the skin and tag_moving an empty with its own animation
 	 */
@@ -460,7 +491,7 @@ TEST(ImportFBXTest, skinnedMatchesIQM)
 
 	ASSERT_TRUE(fbx->hasBindPose);
 	ASSERT_EQ(fbx->currentFrame, FRAME_BIND_POSE);
-	ASSERT_EQ(fbx->joints.size(), 76); // the IQM bones and the armature
+	ASSERT_EQ(fbx->joints.size(), 76); // the IQM bones and mrfixit_amt, a LimbNode in the file (no weights)
 	ASSERT_EQ(fbx->numFrames(), 352);
 	ASSERT_EQ(fbx->bounds.size(), 352);
 	ASSERT_EQ(fbx->animations.size(), 2);
@@ -654,6 +685,27 @@ TEST(ImportGLTFTest, skinned)
 	expectVec(skeletal::posedVertex(*model, mesh, mesh.vertices[0], 24), {0, 0, 0});
 }
 
+TEST(ImportGLTFTest, armatureNodeIsNoBone)
+{
+	auto model = load<skeletal::SkeletalModel>(textFile("armature.gltf", armatureNodeGltf()));
+	ASSERT_TRUE(model);
+
+	// only the skin's bones; the armature node's place and motion are in them
+	ASSERT_EQ(model->joints.size(), 2);
+	EXPECT_EQ(model->joints[0].name, "root");
+	EXPECT_EQ(model->joints[0].parentId, -1);
+	EXPECT_EQ(model->joints[1].name, "arm");
+	EXPECT_EQ(model->joints[1].parentId, 0);
+	expectVec(model->joints[0].location, glm::vec3{0, 0, 1} * UNITS_PER_METER, 1e-3f);
+	expectVec(model->joints[1].location, glm::vec3{1, 0, 1} * UNITS_PER_METER, 1e-3f);
+
+	const auto &mesh = model->meshes[0];
+	expectVec(skeletal::posedVertex(*model, mesh, mesh.vertices[1], FRAME_BIND_POSE), glm::vec3{2, 0, 1} * UNITS_PER_METER, 1e-3f);
+	// the arm turned 90 degrees and the armature 1 m further up
+	expectVec(skeletal::posedVertex(*model, mesh, mesh.vertices[1], 24), glm::vec3{1, 1, 2} * UNITS_PER_METER, 1e-3f);
+	expectVec(skeletal::posedVertex(*model, mesh, mesh.vertices[0], 24), glm::vec3{0, 0, 2} * UNITS_PER_METER, 1e-3f);
+}
+
 TEST(ImportGLTFTest, emptyTagBecomesBoneTag)
 {
 	auto model = load<skeletal::SkeletalModel>(textFile("tags.gltf", skinnedTagsGltf()));
@@ -780,4 +832,159 @@ TEST(SceneImportTest, tagNames)
 	ASSERT_TRUE(import::isTagName("TAG_Weapon"));
 	ASSERT_FALSE(import::isTagName("tag"));
 	ASSERT_FALSE(import::isTagName("head_tag"));
+}
+
+TEST(ImportFBXTest, armatureNullIsNoBone)
+{
+	// Blender writes the armature object as a Null above the bones: it is no bone, its place is in the bone
+	mt::io::MTPath data("data");
+	auto model = load<skeletal::SkeletalModel>(data.loadFile("models/fbx/skinned_cube.fbx"));
+	ASSERT_TRUE(model);
+	ASSERT_EQ(model->joints.size(), 1);
+	EXPECT_EQ(model->joints[0].name, "Bone");
+	EXPECT_EQ(model->joints[0].parentId, -1);
+	expectVec(model->joints[0].location, {0, 0, 3}, 1e-4f);
+	const auto &mesh = model->meshes[0];
+	for (const auto &vertex : mesh.vertices)
+	{
+		const glm::vec3 posed = skeletal::posedVertex(*model, mesh, vertex, FRAME_BIND_POSE);
+		EXPECT_NEAR(std::abs(posed.x), 1.0f, 1e-4f);
+		EXPECT_NEAR(std::abs(posed.y), 1.0f, 1e-4f);
+		EXPECT_NEAR(std::abs(posed.z), 1.0f, 1e-4f);
+	}
+}
+
+namespace {
+	/*! one node, frame f at x = value[f] */
+	import::Scene lineScene(const std::vector<float> &values)
+	{
+		import::Scene scene{};
+		scene.skinned = true;
+		import::Node node{};
+		node.name = "bone";
+		for (float x : values)
+		{
+			node.frames.push_back(glm::translate(glm::mat4(1.0f), glm::vec3{x, 0, 0}));
+		}
+		scene.nodes.push_back(node);
+		scene.numFrames = int(values.size());
+		return scene;
+	}
+
+	float xAt(const import::Scene &scene, int frame)
+	{
+		return scene.nodes[0].frames[size_t(frame)][3][0];
+	}
+}
+
+TEST(ImportLayout, placesSharesAndAppends)
+{
+	// A: 3 frames for 2..4; B the same poses as A's last two, for 3..4 (shared, like HD_LEFT and HD_IDLE3); C other poses
+	// for 4..5 (taken: goes to the end); D edited to 2 frames where 3 are expected (goes to the end); E no place
+	auto scene = lineScene({1, 2, 3, 2, 3, 7, 8, 5, 6, 9});
+	scene.animations = {{"A", 0, 3, 10, false, 2, 3},
+						{"B", 3, 2, 10, false, 3, 2},
+						{"C", 5, 2, 10, false, 4, 2},
+						{"D", 7, 2, 10, false, 8, 3},
+						{"E", 9, 1, 10}};
+	import::layoutFrames(scene);
+
+	ASSERT_EQ(scene.numFrames, 5 + 2 + 2 + 1);
+	EXPECT_EQ(scene.animations[0].startFrame, 2);
+	EXPECT_EQ(scene.animations[1].startFrame, 3);
+	EXPECT_EQ(scene.animations[2].startFrame, 5);
+	EXPECT_EQ(scene.animations[3].startFrame, 7);
+	EXPECT_EQ(scene.animations[4].startFrame, 9);
+	// frames 0 and 1 are in no animation: the first pose
+	const std::vector<float> expected{1, 1, 1, 2, 3, 7, 8, 5, 6, 9};
+	for (int f = 0; f < scene.numFrames; f++)
+	{
+		EXPECT_FLOAT_EQ(xAt(scene, f), expected[size_t(f)]) << f;
+	}
+}
+
+TEST(ImportLayout, layoutGivesNamesRatesAndLooping)
+{
+	const import::SequenceLayoutScope layout({{"WALK", 1, 2, 12, true}});
+	EXPECT_EQ(import::animationRate("Armature|walk", 30, 24), 12);
+	EXPECT_EQ(import::animationRate("run", 30, 24), 30);
+	EXPECT_EQ(import::animationRate("run", 0, 24), 24);
+	{
+		const import::SampleRateScope forced(5);
+		EXPECT_EQ(import::animationRate("WALK", 30, 24), 5);
+	}
+
+	auto scene = lineScene({4, 5});
+	scene.animations = {{"Armature|walk", 0, 2, 12}};
+	import::layoutFrames(scene);
+	ASSERT_EQ(scene.numFrames, 3);
+	EXPECT_EQ(scene.animations[0].name, "WALK");
+	EXPECT_EQ(scene.animations[0].startFrame, 1);
+	EXPECT_TRUE(scene.animations[0].loop);
+	EXPECT_FLOAT_EQ(xAt(scene, 0), 4);
+
+	// nothing asks for a place: nothing changes
+	auto plain = lineScene({4, 5});
+	plain.animations = {{"run", 0, 2, 12}};
+	import::layoutFrames(plain);
+	EXPECT_EQ(plain.numFrames, 2);
+	EXPECT_EQ(plain.animations[0].startFrame, 0);
+}
+
+TEST(ImportFBXTest, sequenceLayoutGivesRatesAndFrameNumbers)
+{
+	// FBX has one rate for the file: the layout gives idle 12 fps, frame 0 and looping; the other take goes after it
+	mt::io::MTPath data("data");
+	auto original = load<skeletal::SkeletalModel>(data.loadFile("models/fbx/mrfixit.fbx"));
+	std::unique_ptr<skeletal::SkeletalModel> model{};
+	{
+		const import::SequenceLayoutScope layout({{"idle", 0, 51, 12, true}});
+		model = load<skeletal::SkeletalModel>(data.loadFile("models/fbx/mrfixit.fbx"));
+	}
+	ASSERT_TRUE(original && model);
+	ASSERT_EQ(model->animations.size(), 2);
+	const auto &idle = model->animations[1];
+	EXPECT_EQ(idle.name, "idle");
+	EXPECT_EQ(idle.startFrame, 0);
+	EXPECT_EQ(idle.numFrames, 51);
+	EXPECT_EQ(idle.fps, 12);
+	EXPECT_TRUE(idle.loop);
+	EXPECT_EQ(model->animations[0].startFrame, 51);
+	EXPECT_EQ(model->animations[0].numFrames, 251);
+	EXPECT_EQ(model->animations[0].fps, 24);
+	EXPECT_EQ(model->numFrames(), 302);
+
+	// idle frame k at 12 fps is frame 2k of the 24 fps import
+	for (int k : {0, 10, 50})
+	{
+		const auto &mesh = model->meshes[0];
+		const auto &before = original->meshes[0];
+		for (size_t v = 0; v < mesh.vertices.size(); v += 37)
+		{
+			const glm::vec3 a = skeletal::posedVertex(*original, before, before.vertices[v], 251 + 2 * k);
+			const glm::vec3 b = skeletal::posedVertex(*model, mesh, mesh.vertices[v], k);
+			EXPECT_LT(glm::distance(a, b), 1e-3f) << "frame " << k << " vertex " << v;
+		}
+	}
+}
+
+TEST(ImportGLTFTest, blenderActionPropertiesGiveRateAndPlace)
+{
+	// make_blend.py's action properties, written by Blender's glTF export as the animation's extras
+	std::string text = skinnedGltf();
+	const std::string name = "\"name\": \"bend\", ";
+	const auto at = text.find(name);
+	ASSERT_NE(at, std::string::npos);
+	text.insert(at + name.size(), "\"extras\": {\"game_fps\": 12, \"source_first\": 3, \"source_count\": 13, \"loop_frames\": 1}, ");
+	auto model = load<skeletal::SkeletalModel>(textFile("bend.gltf", text));
+	ASSERT_TRUE(model);
+	ASSERT_EQ(model->animations.size(), 1);
+	EXPECT_EQ(model->animations[0].fps, 12);
+	EXPECT_EQ(model->animations[0].startFrame, 3);
+	EXPECT_EQ(model->animations[0].numFrames, 13);
+	EXPECT_TRUE(model->animations[0].loop);
+	EXPECT_EQ(model->numFrames(), 16);
+	// the last frame is the end of the bend: (1, 1, 0) in Z-up
+	const auto &mesh = model->meshes[0];
+	expectVec(skeletal::posedVertex(*model, mesh, mesh.vertices[1], 15), glm::vec3{1, 1, 0} * UNITS_PER_METER, 1e-3f);
 }

@@ -302,6 +302,22 @@ TEST(CliTest, ConvertAxes)
 		EXPECT_NEAR(glm::distance(turnedBones[bone].frames[3].location, expected * bones[bone].frames[3].location), 0.0f, 0.05f) << bone;
 	}
 
+	// --move after the turn, in game units, not scaled: (-y, x, z) * 2 + (1, -2, 0.5)
+	result = run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/moved.md3", "--forward", "-y", "--scale", "2", "--move", "1,-2,0",
+				  "--move", "0,0,0.5"});
+	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
+	EXPECT_TRUE(contains(result.out, "Moved the model by (1, -2, 0.5)"));
+	auto moved = load("tmp/cli_axes/moved.md3");
+	const auto &m = dynamic_cast<model::morph::MorphModel &>(*moved).meshes[0].frames[0];
+	ASSERT_EQ(m.size(), a.size());
+	for (size_t v = 0; v < a.size(); v++)
+	{
+		const glm::vec3 expected = glm::vec3{-a[v].pos.y, a[v].pos.x, a[v].pos.z} * 2.0f + glm::vec3{1, -2, 0.5f};
+		EXPECT_NEAR(glm::distance(m[v].pos, expected), 0.0f, 0.04f) << v;
+	}
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--move", "1,2"}).code, cli::EXIT_USAGE);
+	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--move", "1,a,2"}).code, cli::EXIT_USAGE);
+
 	// Errors
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--forward", "q"}).code, cli::EXIT_USAGE);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli_axes/x.md3", "--rotate", "z"}).code, cli::EXIT_USAGE);
@@ -394,19 +410,20 @@ TEST(CliTest, ConvertSampleRateAndBindFrame)
 					   "data/models/md5/bob_lamp_update_export.md5anim"});
 	ASSERT_EQ(result.code, cli::EXIT_OK) << result.err;
 
-	// glTF: every frame from start to end, both included; half the rate gives half the steps
+	// glTF: the keys' own rate (the writer's 15 fps here) gives back every frame; --fps resamples from start to end,
+	// both included
 	auto frames = [](const std::string &info) {
 		const size_t at = info.find("Frames: ");
 		return at == std::string::npos ? -1 : std::stoi(info.substr(at + 8));
 	};
-	const int at24 = frames(run({"info", "tmp/cli_fps/bob.glb"}).out);
+	const int exact = frames(run({"info", "tmp/cli_fps/bob.glb"}).out);
+	EXPECT_EQ(exact, 141);
 	result = run({"info", "tmp/cli_fps/bob.glb", "--fps", "12"});
 	const int at12 = frames(result.out);
-	ASSERT_GT(at24, 10);
-	EXPECT_EQ(at24 - 1, 2 * (at12 - 1));
+	EXPECT_EQ((exact - 1) * 12, (at12 - 1) * 15);
 	EXPECT_TRUE(contains(result.out, "12 fps"));
 	// The rate is only for that run
-	EXPECT_EQ(frames(run({"info", "tmp/cli_fps/bob.glb"}).out), at24);
+	EXPECT_EQ(frames(run({"info", "tmp/cli_fps/bob.glb"}).out), exact);
 	EXPECT_EQ(run({"info", "tmp/cli_fps/bob.glb", "--fps", "0"}).code, cli::EXIT_USAGE);
 	EXPECT_EQ(run({"info", "tmp/cli_fps/bob.glb", "--fps", "x"}).code, cli::EXIT_USAGE);
 

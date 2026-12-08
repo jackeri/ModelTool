@@ -25,6 +25,8 @@
 #include "skeletal_model.h"
 #include "skeletal_tools.h"
 #include "biped_pose.h"
+#include "model_scripts.h"
+#include "script_stream.h"
 
 #include <filesystem>
 #include <iomanip>
@@ -51,6 +53,7 @@ namespace mt::cli {
 			std::vector<std::pair<std::string, float>> torsoWeights{}; ///< --torso-weight bone=w (repeatable, in order)
 			std::string torsoParent{};
 			int sampleRate = 0;						  ///< --fps: glTF / FBX animation sampling
+			std::string sequences{};				  ///< --sequences: glTF / FBX animation rates and frame numbers
 			bool bindFrame = false;					  ///< --bind-frame								   ///< --torso-parent bone
 			bool mergeMeshes = false;				  ///< --merge-meshes
 			int mirror = -1;						  ///< --mirror x|y|z
@@ -60,6 +63,8 @@ namespace mt::cli {
 			float scale = 1.0f;						  ///< --scale
 			glm::quat rotation{1, 0, 0, 0};			  ///< --rotate, all of them in order
 			bool rotate = false;					  ///< --rotate was given
+			glm::vec3 move{0.0f};					  ///< --move x,y,z
+			bool hasMove = false;					  ///< --move was given
 			std::string forward{};					  ///< --forward
 			std::string up{};						  ///< --up
 			std::string right{};					  ///< --right
@@ -187,6 +192,10 @@ namespace mt::cli {
 						throw UsageError("--fps must be 1..1000");
 					}
 				}
+				else if (arg == "--sequences")
+				{
+					options.sequences = value();
+				}
 				else if (arg == "--bind-frame")
 				{
 					options.bindFrame = true;
@@ -231,6 +240,24 @@ namespace mt::cli {
 					{
 						throw UsageError("Invalid frame range: " + range);
 					}
+				}
+				else if (arg == "--move")
+				{
+					const std::string text = value();
+					std::vector<float> parts{};
+					size_t start = 0;
+					while (start <= text.size())
+					{
+						const size_t comma = std::min(text.find(',', start), text.size());
+						parts.push_back(parseFloat(text.substr(start, comma - start), arg));
+						start = comma + 1;
+					}
+					if (parts.size() != 3)
+					{
+						throw UsageError("--move needs x,y,z: " + text);
+					}
+					options.move += glm::vec3{parts[0], parts[1], parts[2]};
+					options.hasMove = true;
 				}
 				else if (arg == "--scale")
 				{
@@ -426,6 +453,28 @@ namespace mt::cli {
 			}
 
 			const std::string path = files.resolve(options.arguments[0]);
+			std::vector<model::import::SequenceEntry> layout{};
+			if (!options.sequences.empty())
+			{
+				// .aninc: "name first length looping fps ..." lines; a head .anim: the game's 16 HD_* sequences
+				const auto file = files.load(options.sequences);
+				const std::string content(reinterpret_cast<const char *>(file->data->data()), file->len);
+				std::vector<model::Animation> sequences{};
+				if (model::io::normalizeExtension(options.sequences) == ".aninc")
+				{
+					ScriptStream stream(content);
+					sequences = model::parseAnincLines(stream);
+				}
+				else
+				{
+					sequences = model::parseHeadAnimations(content);
+				}
+				for (const auto &sequence : sequences)
+				{
+					layout.push_back({sequence.name, sequence.startFrame, sequence.numFrames, sequence.fps, sequence.loop});
+				}
+			}
+			const model::import::SequenceLayoutScope sequenceLayout(std::move(layout));
 			std::unique_ptr<Model> loaded(model::io::loadModel(files.load(path)));
 
 			if (auto *morph = dynamic_cast<model::morph::MorphModel *>(loaded.get()))
@@ -901,6 +950,13 @@ namespace mt::cli {
 					<< std::round(angles.z * 100) / 100 << " degrees)\n";
 			}
 
+			// After the turn, so the move is in the game's axes; --scale does not change it
+			if (options.hasMove)
+			{
+				model.transform.location += options.move;
+				out << "Moved the model by (" << options.move.x << ", " << options.move.y << ", " << options.move.z << ")\n";
+			}
+
 			if (options.pose)
 			{
 				auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(&model);
@@ -1190,15 +1246,24 @@ namespace mt::cli {
 			   "                        built mirrored needs --mirror, which works in the game's axes after the turn)\n"
 			   "  --rotate x:d,y:d,z:d  convert: turn the model around the X, Y and Z axes by degrees, in the given\n"
 			   "                        order (repeatable, after --forward / --up), like --rotate z:90\n"
+			   "  --move x,y,z          convert: move the model, in game units along the axes it has after the turns\n"
+			   "                        (repeatable, they add up; --scale does not change it)\n"
 			   "  --remove-mesh name    convert: remove a mesh (repeatable)\n"
 			   "  --torso-weight b=w    convert: torso weight 0..1 of the bones b (a name or a pattern with * and ?, like\n"
 			   "                        mp40_*=0.5; repeatable, later ones win). MDX / MDS: the bone takes that much of its\n"
 			   "                        rotation from the torso animation. Biped bones get ET's weights, glTF joints\n"
 			   "                        can carry \"torsoWeight\" in their extras (Blender: custom properties on the\n"
 			   "                        pose bones, not the bone data, exported with Include > Custom Properties)\n"
-			   "  --fps n               convert / info: sample glTF and FBX animations at n frames per second (glTF:\n"
-			   "                        24, FBX: the file's rate by default). A glTF animation gets every frame from\n"
-			   "                        its start to its end, both included: duration * fps + 1 frames\n"
+			   "  --fps n               convert / info: sample glTF and FBX animations at n frames per second (by\n"
+			   "                        default the rate --sequences or the file gives, else glTF: 24, FBX: the file's\n"
+			   "                        rate). An animation gets every frame from its start to its end, both included\n"
+			   "  --sequences file      convert / info: the sequences of a game animation file (.aninc, or a head .anim:\n"
+			   "                        HD_IDLE1 ...) give each glTF / FBX animation of the same name (Blender's FBX\n"
+			   "                        takes: Armature|name) its rate, looping and first frame: the frames go back to\n"
+			   "                        the file's numbers (frames sequences share stay shared, an animation of another\n"
+			   "                        length goes after the others). glTF animations from ModelTool carry this in\n"
+			   "                        their extras (fps, firstFrame, frameCount, loop), others are sampled at their\n"
+			   "                        keys when those are evenly spaced\n"
 			   "  --bind-frame          convert: add the bind pose as a last frame, with a one frame sequence\n"
 			   "                        \"bindpose\" (after --frames)\n"
 			   "  --torso-parent bone   convert: the bone the torso bones turn around (glTF extras: \"torsoParent\": true)\n"

@@ -58,6 +58,7 @@ namespace mt::model::io {
 		static Registry<ModelWriter> writers{
 			{".glb", [](const Model &model, const std::string &path) { model::writeGLTF(model, path); }},
 			{".gltf", [](const Model &model, const std::string &path) { model::writeGLTF(model, path); }},
+			{".iqm", model::writeIQM},
 			{".md3", model::writeMD3},
 			{".md5mesh", model::writeMD5Mesh},
 			{".mdc", [](const Model &model, const std::string &path) { model::writeMDC(model, path); }},

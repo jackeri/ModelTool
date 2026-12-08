@@ -52,6 +52,9 @@ namespace mt::model::import {
 		int startFrame{};
 		int numFrames{};
 		int fps{};
+		bool loop = false;
+		int firstFrame = -1;	 ///< frame number the file asks for (glTF extras "firstFrame"), -1 none: see layoutFrames
+		int expectedFrames = -1; ///< frame count the file gives with it (glTF extras "frameCount"), -1 unknown
 	};
 
 	/*! Imported scene */
@@ -94,6 +97,66 @@ namespace mt::model::import {
 	 * Default sampling rate for animations that do not define one
 	 */
 	const int DEFAULT_FPS = 24;
+
+	/*! A sequence of a game's animation file: its place in the frame numbers and its rate */
+	struct SequenceEntry {
+		std::string name{};
+		int first{};
+		int count{};
+		int fps{};
+		bool loop = false;
+	};
+
+	/**
+	 * The sequence layout the importers follow (mt convert --sequences): empty (the default) for none
+	 */
+	const std::vector<SequenceEntry> &sequenceLayout();
+
+	/**
+	 * Set the sequence layout the importers follow, empty for none
+	 */
+	void setSequenceLayout(std::vector<SequenceEntry> layout);
+
+	/*! Sets a sequence layout and puts the previous one back when it goes */
+	class SequenceLayoutScope {
+	  public:
+		explicit SequenceLayoutScope(std::vector<SequenceEntry> layout) : previous(sequenceLayout())
+		{
+			setSequenceLayout(std::move(layout));
+		}
+		~SequenceLayoutScope()
+		{
+			setSequenceLayout(std::move(previous));
+		}
+		SequenceLayoutScope(const SequenceLayoutScope &) = delete;
+		SequenceLayoutScope &operator=(const SequenceLayoutScope &) = delete;
+
+	  private:
+		std::vector<SequenceEntry> previous;
+	};
+
+	/**
+	 * The layout's entry for an animation: the same name (case ignored), or the part after the last '|' (Blender's FBX
+	 * takes are "Armature|action")
+	 * @return the entry, nullptr for none
+	 */
+	const SequenceEntry *findSequence(const std::string &name);
+
+	/**
+	 * Rate to sample an animation at: the forced sampleRate, else the layout's rate for it, else the file's rate for it
+	 * (fileRate, 0 for none), else fallback
+	 */
+	int animationRate(const std::string &name, int fileRate, int fallback);
+
+	/**
+	 * Put the frames at the numbers the animations ask for (the layout, else Animation::firstFrame). An animation goes to
+	 * its first frame when it has the expected frame count and every frame it needs is free or holds the same pose (game
+	 * sequences share frames); the others go after them, in the file's order. Frames no animation has hold the previous
+	 * pose. Layout entries also give the name (Blender's take prefix gone) and looping. Nothing changes when no
+	 * animation asks for a place. toModel calls it.
+	 * @param scene scene with every animation's frames one after another
+	 */
+	void layoutFrames(Scene &scene);
 
 	/**
 	 * Rate imported animations are sampled at: 0 (the default) samples glTF at DEFAULT_FPS and FBX at the file's rate

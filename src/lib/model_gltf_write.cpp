@@ -437,6 +437,7 @@ namespace mt::model {
 				std::string name;
 				float fps;
 				std::vector<int> frames;
+				std::string extras{}; ///< the game data for the animation's extras (fps, firstFrame, frameCount, loop)
 			};
 
 			std::vector<Sequence> sequences(const GltfPart &part, size_t index, int first, int last) const
@@ -457,6 +458,16 @@ namespace mt::model {
 					}
 					if (!sequence.frames.empty())
 					{
+						// where the sequence is in the frames: only for the first part, whole and played forward (the
+						// importer puts the frames back there)
+						sequence.extras = "\"fps\":" + std::to_string(int(std::lround(sequence.fps)));
+						const bool whole = int(sequence.frames.size()) == animation.numFrames && !animation.reversed;
+						if (index == 0 && whole)
+						{
+							sequence.extras += ",\"firstFrame\":" + std::to_string(animation.startFrame - first)
+											   + ",\"frameCount\":" + std::to_string(animation.numFrames);
+						}
+						sequence.extras += std::string(",\"loop\":") + (animation.loop ? "true" : "false");
 						out.push_back(std::move(sequence));
 					}
 				}
@@ -471,6 +482,8 @@ namespace mt::model {
 				}
 				return out;
 			}
+
+			std::map<std::string, std::string> animationExtras{};
 
 			std::vector<Channel> &animation(const std::string &name)
 			{
@@ -758,6 +771,7 @@ namespace mt::model {
 				for (const auto &sequence : sequences(part, index, first, last))
 				{
 					auto &channels = animation(sequence.name);
+					animationExtras.emplace(sequence.name, sequence.extras);
 					for (size_t j = 0; j < model.joints.size(); j++)
 					{
 						Channel translation{jointNodes[j], "translation", {}, {}};
@@ -862,6 +876,7 @@ namespace mt::model {
 				for (const auto &sequence : sequences(part, index, first, last))
 				{
 					auto &channels = animation(sequence.name);
+					animationExtras.emplace(sequence.name, sequence.extras);
 					if (morph)
 					{
 						// The target of each frame at full weight, the others at zero
@@ -920,8 +935,11 @@ namespace mt::model {
 					}
 					if (!channelJson.empty())
 					{
+						const auto extras = animationExtras.find(name);
+						const bool hasExtras = extras != animationExtras.end() && !extras->second.empty();
 						animationJson.push_back("{\"name\":" + jsonString(name) + ",\"channels\":" + joined(channelJson)
-												+ ",\"samplers\":" + joined(samplerJson) + "}");
+												+ ",\"samplers\":" + joined(samplerJson)
+												+ (hasExtras ? ",\"extras\":{" + extras->second + "}" : std::string()) + "}");
 					}
 				}
 

@@ -104,18 +104,30 @@ TEST(GltfWriteTest, SkeletalRoundTrip)
 	ASSERT_TRUE(imported);
 	ASSERT_EQ(imported->meshes.size(), mannequin.meshes.size());
 	ASSERT_EQ(imported->animations.size(), mannequin.animations.size());
+	// the same bones: the scene's root node and the part's node are no bones
+	ASSERT_EQ(imported->joints.size(), mannequin.joints.size());
+	for (size_t j = 0; j < mannequin.joints.size(); j++)
+	{
+		EXPECT_EQ(imported->joints[j].name, mannequin.joints[j].name);
+		EXPECT_EQ(imported->joints[j].parentId, mannequin.joints[j].parentId);
+	}
 
-	// Every sequence at the times both frame rates have (20 fps in the model, 24 in the import): the same mesh
+	// Every sequence back with its rate, its frame numbers and its looping (the animations' extras): the same mesh in
+	// every frame
 	for (size_t a = 0; a < mannequin.animations.size(); a++)
 	{
 		const auto &source = mannequin.animations[a];
 		const auto &target = imported->animations[a];
 		EXPECT_EQ(target.name, source.name);
+		EXPECT_EQ(target.fps, source.fps) << source.name;
+		EXPECT_EQ(target.startFrame, source.startFrame) << source.name;
+		EXPECT_EQ(target.numFrames, source.numFrames) << source.name;
+		EXPECT_EQ(target.loop, source.loop) << source.name;
 		for (int k = 0; k < source.numFrames; k += 5)
 		{
 			PoseOptions before, after;
 			before.frame = before.nextFrame = source.startFrame + k;
-			after.frame = after.nextFrame = target.startFrame + k * 24 / 20;
+			after.frame = after.nextFrame = target.startFrame + k;
 			const auto a0 = poseModel(mannequin, before);
 			const auto b0 = poseModel(*imported, after);
 			for (size_t m = 0; m < a0.meshes.size(); m++)
