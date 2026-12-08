@@ -601,6 +601,10 @@ namespace mt::model {
 		std::vector<iqmTriangle_t> triangles{};
 		for (auto &mesh : model->meshes)
 		{
+			if (mesh.tris.empty())
+			{
+				continue; // ioquake3-style loaders refuse a mesh whose first triangle is past the last one
+			}
 			const bool missingNormals = std::any_of(mesh.vertices.begin(), mesh.vertices.end(),
 													[](const SkeletalVertex &v) { return glm::length(v.bindNormal) < 1e-6f; });
 			if (missingNormals)

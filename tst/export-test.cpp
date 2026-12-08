@@ -271,6 +271,18 @@ TEST(ExportTest, iqmRoundTrip)
 	}
 }
 
+TEST(ExportTest, iqmLeavesOutMeshesWithoutTriangles)
+{
+	auto bob = loadBob();
+	const size_t meshes = bob->meshes.size();
+	Mesh empty{};
+	empty.name = "empty";
+	bob->meshes.push_back(empty);
+	auto loaded = loadModel<SkeletalModel>(memoryFile("bob.iqm", encodeIQM(*bob)));
+	ASSERT_TRUE(loaded);
+	EXPECT_EQ(loaded->meshes.size(), meshes);
+}
+
 TEST(ExportTest, iqmByteWeightsAddUpAndTagsBecomeJoints)
 {
 	// The mannequin has no bind pose (the first frame becomes it) and its tags are bone tags

@@ -24,7 +24,8 @@ namespace mt::model {
 	 * Encode a skeletal model as an IQM (version 2) file. The transform and the export frames are applied. Without a bind
 	 * pose the first frame is the bind pose. Joints are the bones and then the bone tags (games find IQM tags by joint
 	 * name); poses are every frame quantized to 16 bits per changing channel; the sequences are the animations; frame
-	 * bounds are written. At most 4 weights a vertex (the strongest), byte joint indices (at most 256 joints).
+	 * bounds are written. At most 4 weights a vertex (the strongest), byte joint indices (at most 256 joints; ioquake3-style
+	 * game loaders take 128 and 1024 vertices a mesh). Meshes without triangles are left out.
 	 * @param model model to encode
 	 * @param options writer settings
 	 * @return file data
