@@ -36,6 +36,16 @@ namespace mt::model {
 	size_t mergeMeshesByMaterial(Model &model, size_t maxVertices = MERGE_MAX_VERTICES, size_t maxTriangles = MERGE_MAX_TRIANGLES);
 
 	/**
+	 * Merge the vertices of a mesh that are exactly the same, so the triangles share one of them; the shape stays the same
+	 * (vertices that are only close are joined by weldVertices). Skeletal models: same bind place, texture coordinates,
+	 * bind normal and weights (skeletal::optimizeVertices). Morph models: same texture coordinates and the same place
+	 * and normal in every frame, every level of detail on its own. The changed meshes lose their collapse maps.
+	 * @param model morph or skeletal model to change
+	 * @return number of vertices removed
+	 */
+	size_t mergeDuplicateVertices(Model &model);
+
+	/**
 	 * Mirror the model on an axis: vertices, normals, tags, frame bounds, and for skeletal models the bones (bind pose and
 	 * every frame), weights and hitboxes, so it animates mirrored. The triangles are turned around so the faces still
 	 * point outward. Left and right bones keep their names (a mirrored player has its "L" bones on the right).

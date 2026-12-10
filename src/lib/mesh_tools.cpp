@@ -1,9 +1,11 @@
 #include "mesh_tools.h"
 #include "morph_model.h"
 #include "skeletal_model.h"
+#include "skeletal_tools.h"
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -248,6 +250,94 @@ namespace mt::model {
 			}
 		}
 		return merged;
+	}
+
+	namespace {
+		/*! Merge the exact duplicate vertices of one morph mesh, @return the number removed */
+		size_t mergeDuplicates(morph::Mesh &mesh)
+		{
+			const size_t count = mesh.numVertices();
+			if (mesh.frames.empty() || count < 2)
+			{
+				return 0;
+			}
+
+			// Texture coordinates, then place and normal in every frame
+			auto key = [&](size_t v) {
+				std::vector<float> values{mesh.texCoords[v].x, mesh.texCoords[v].y};
+				values.reserve(2 + mesh.frames.size() * 6);
+				for (const auto &frame : mesh.frames)
+				{
+					const auto &vert = frame.at(v);
+					values.insert(values.end(), {vert.pos.x, vert.pos.y, vert.pos.z, vert.normal.x, vert.normal.y, vert.normal.z});
+				}
+				return values;
+			};
+
+			std::map<std::vector<float>, int> unique;
+			std::vector<int> remap(count);
+			std::vector<size_t> kept;
+			for (size_t v = 0; v < count; v++)
+			{
+				auto [found, added] = unique.emplace(key(v), int(kept.size()));
+				remap[v] = found->second;
+				if (added)
+				{
+					kept.push_back(v);
+				}
+			}
+
+			if (kept.size() == count)
+			{
+				return 0;
+			}
+
+			for (auto &tri : mesh.tris)
+			{
+				for (int i = 0; i < 3; i++)
+				{
+					tri[i] = remap.at(size_t(tri[i]));
+				}
+			}
+
+			std::vector<glm::vec2> texCoords;
+			texCoords.reserve(kept.size());
+			for (size_t v : kept)
+			{
+				texCoords.push_back(mesh.texCoords[v]);
+			}
+			mesh.texCoords = std::move(texCoords);
+
+			for (auto &frame : mesh.frames)
+			{
+				std::vector<morph::FrameVertex> vertices;
+				vertices.reserve(kept.size());
+				for (size_t v : kept)
+				{
+					vertices.push_back(frame[v]);
+				}
+				frame = std::move(vertices);
+			}
+
+			mesh.collapseMap.clear();
+			mesh.minLod = std::min(mesh.minLod, int(kept.size()));
+			return count - kept.size();
+		}
+	}
+
+	size_t mergeDuplicateVertices(Model &model)
+	{
+		if (auto *skeletal = dynamic_cast<SkeletalModel *>(&model))
+		{
+			return skeletal::optimizeVertices(*skeletal);
+		}
+		size_t removed = 0;
+		if (auto *morph = dynamic_cast<MorphModel *>(&model))
+		{
+			morph->validate();
+			forMorphMeshes(*morph, -1, [&](morph::Mesh &mesh) { removed += mergeDuplicates(mesh); });
+		}
+		return removed;
 	}
 
 	void mirrorModel(Model &model, int axis)

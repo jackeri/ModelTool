@@ -71,7 +71,7 @@ namespace mt::cli {
 			std::string normals{};					  ///< --normals smooth|seams|flat
 			float weld = -1.0f;						  ///< --weld distance, negative for no welding
 			bool weldMeshes = false;				  ///< --weld-meshes: weld across meshes too
-			bool optimize = false;					  ///< --optimize
+			bool mergeDuplicates = false;			  ///< --merge-duplicates
 			bool simplify = false;					  ///< --simplify was given
 			model::SimplifyOptions simplifyOptions{}; ///< --simplify ratio[:error]
 			bool optimizeMeshes = false;			  ///< --optimize-meshes
@@ -326,9 +326,9 @@ namespace mt::cli {
 						throw UsageError("The slide tolerance can not be negative");
 					}
 				}
-				else if (arg == "--optimize")
+				else if (arg == "--merge-duplicates")
 				{
-					options.optimize = true;
+					options.mergeDuplicates = true;
 				}
 				else if (arg == "--lod")
 				{
@@ -1040,14 +1040,9 @@ namespace mt::cli {
 				}
 			}
 
-			if (options.optimize)
+			if (options.mergeDuplicates)
 			{
-				auto *skeletal = dynamic_cast<model::skeletal::SkeletalModel *>(&model);
-				if (!skeletal)
-				{
-					throw mt_ex("--optimize needs a skeletal model");
-				}
-				out << "Removed " << model::skeletal::optimizeVertices(*skeletal) << " duplicate vertices\n";
+				out << "Removed " << model::mergeDuplicateVertices(model) << " duplicate vertices\n";
 			}
 
 			if (options.optimizeMeshes)
@@ -1276,7 +1271,7 @@ namespace mt::cli {
 			   "  --weld d              convert: move vertices closer than d to one place (closes cracks and gaps)\n"
 			   "  --weld-meshes         convert: weld vertices of different meshes too (distance 0.15 without --weld)\n"
 			   "  --normals smooth|seams|flat convert: recalculate the normals (seams: smooth across texture seams too)\n"
-			   "  --optimize            convert: merge duplicate vertices (skeletal models)\n"
+			   "  --merge-duplicates    convert: merge vertices that are exactly the same (the shape stays the same)\n"
 			   "  --simplify r[:e]      convert: simplify the meshes to r (0..1) of their triangles, unless the\n"
 			   "                        deformation reaches e first (relative to the mesh size, default 0.01)\n"
 			   "  --optimize-meshes     convert: reorder triangles and vertices for the vertex cache, overdraw and\n"

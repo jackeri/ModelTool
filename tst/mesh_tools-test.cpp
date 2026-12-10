@@ -96,6 +96,41 @@ TEST(MeshToolsTest, RemoveMesh)
 	EXPECT_EQ(meshCount(model), 2);
 }
 
+TEST(MeshToolsTest, MergeDuplicateVerticesMorph)
+{
+	auto model = threeMeshes();
+	auto &mesh = model.meshes[0];
+	// A second triangle with copies of vertices 1 and 2, and a vertex 0 copy that differs in one way each
+	for (size_t v : {size_t(1), size_t(2), size_t(0), size_t(0), size_t(0)})
+	{
+		mesh.texCoords.push_back(mesh.texCoords[v]);
+		for (auto &frame : mesh.frames)
+		{
+			frame.push_back(frame[v]);
+		}
+	}
+	mesh.texCoords[5] = {0.5f, 0};		  // other texture coordinates (a seam)
+	mesh.frames[1][6].pos.z += 0.001f;	  // apart in the second frame only
+	mesh.frames[0][7].normal = {0, 0, 1}; // other normal in the first frame
+	mesh.tris = {{0, 1, 2}, {3, 4, 5}, {6, 7, 0}};
+	mesh.collapseMap.assign(8, 0);
+
+	EXPECT_EQ(mergeDuplicateVertices(model), 2);
+	EXPECT_EQ(mesh.numVertices(), 6);
+	ASSERT_EQ(mesh.frames[1].size(), 6);
+	EXPECT_EQ(mesh.tris[1], glm::ivec3(1, 2, 3));
+	EXPECT_EQ(mesh.tris[2], glm::ivec3(4, 5, 0));
+	EXPECT_EQ(mesh.texCoords[3], glm::vec2(0.5f, 0));
+	expectVec(mesh.frames[1][4].pos, {0, 0, 2.001f});
+	EXPECT_TRUE(mesh.collapseMap.empty());
+	EXPECT_EQ(mesh.minLod, 2);
+
+	// The untouched meshes keep their collapse maps, the levels of detail have nothing to merge
+	EXPECT_FALSE(model.meshes[1].collapseMap.empty());
+	EXPECT_FALSE(model.lods[0][0].collapseMap.empty());
+	EXPECT_EQ(mergeDuplicateVertices(model), 0);
+}
+
 TEST(MeshToolsTest, FlipAndWinding)
 {
 	auto model = threeMeshes();

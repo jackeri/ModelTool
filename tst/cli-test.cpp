@@ -136,7 +136,7 @@ TEST(CliTest, Convert)
 
 	// Hitboxes in and out
 	auto hitboxes = run({"convert", "data/models/mdm/mannequin.mdm", "--animation", "data/models/mdm/mannequin.mdx", "--hitboxes",
-						 "data/test/test.hitbox", "--save-hitboxes", "tmp/cli/mannequin.hitboxes", "--optimize"});
+						 "data/test/test.hitbox", "--save-hitboxes", "tmp/cli/mannequin.hitboxes", "--merge-duplicates"});
 	ASSERT_EQ(hitboxes.code, cli::EXIT_OK) << hitboxes.err;
 	EXPECT_TRUE(std::filesystem::exists("tmp/cli/mannequin.hitboxes"));
 	auto info = run({"info", "data/models/mdm/mannequin.mdm", "--hitboxes", "tmp/cli/mannequin.hitboxes"});
@@ -198,7 +198,6 @@ TEST(CliTest, Convert)
 	// Errors
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.xyz"}).code, cli::EXIT_FAILED);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--frames", "0:5"}).code, cli::EXIT_FAILED);
-	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "tmp/cli/tube.md3", "--optimize"}).code, cli::EXIT_FAILED);
 	EXPECT_EQ(run({"convert", "data/models/md3/tube.md3", "--save-hitboxes", "tmp/cli/tube.hitboxes"}).code, cli::EXIT_FAILED);
 
 	std::filesystem::remove_all("tmp");

@@ -596,10 +596,17 @@ namespace mt {
 			}
 		}
 
-		if (ImGui::MenuItem("Optimize vertices", nullptr, false, skeletal != nullptr))
+		if (ImGui::MenuItem("Merge duplicate vertices", nullptr, false, model != nullptr && (skeletal != nullptr || model->morphModel())))
 		{
-			state.edited("Optimize vertices");
-			logger->info("Removed {} duplicate vertices", model::skeletal::optimizeVertices(*skeletal));
+			state.edited("Merge duplicate vertices");
+			try
+			{
+				logger->info("Removed {} duplicate vertices", model::mergeDuplicateVertices(*model));
+			}
+			catch (const std::exception &ex)
+			{
+				logger->error("Failed to merge duplicate vertices: {}", ex.what());
+			}
 		}
 
 		if (ImGui::MenuItem("Scale bounding box...", nullptr, false, model != nullptr && model->hasFrames()))

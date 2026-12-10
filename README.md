@@ -115,7 +115,7 @@ Every binary loader checks the file against its size, so broken files give an er
   texture seams and every frame; optimize the triangle and vertex order for the vertex cache, overdraw and vertex fetch),
   bake the skin into the model (the skin's shaders become the
   mesh materials, also of the attached models, so an export keeps them), weld vertices (close cracks and gaps:
-  vertices closer than a distance move to one place in every frame, optionally across meshes), calculate the level of detail collapse maps, optimize vertices, scale the bounding
+  vertices closer than a distance move to one place in every frame, optionally across meshes), calculate the level of detail collapse maps, merge duplicate vertices (exactly equal ones, morph and skeletal), scale the bounding
   boxes, apply the transform, bake a pose into the bind pose, bake bone tags into tags, reorganize the armature to the
   ET player bones, check the armature
 - **Gizmos**: select a tag or a hitbox and move (G) or rotate (R) it in the 3D view, scale (S) hitboxes; local or
@@ -236,7 +236,7 @@ mt [--base folder]... <command> [options]
 
   --animation file, --hitboxes file, --frames first:last, --scale s, --forward axis, --up axis, --right axis, --rotate x:d,y:d,z:d, --move x,y,z, --normals smooth|seams|flat, --remove-mesh name, --merge-meshes, --mirror x|y|z,
   --skin file, --weld d, --weld-meshes, --pose t|a[:degrees],
-  --optimize, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --torso-weight bone=w, --torso-parent bone, --fps n, --bind-frame, --case-sensitive, --help, --version
+  --merge-duplicates, --simplify ratio[:error], --optimize-meshes, --textures folder, --texture-format tga|jpg, --all-shaders, --lod, --save-hitboxes file, --slide-tolerance d, --strict, --torso-weight bone=w, --torso-parent bone, --fps n, --bind-frame, --case-sensitive, --help, --version
 ```
 
 ```
@@ -285,7 +285,9 @@ change it).
 
 `--simplify 0.5` keeps half of the triangles of every mesh unless the shape changes more than 1 % of the mesh size
 first (`--simplify 0.3:0.02` allows 2 %); `--optimize-meshes` reorders the triangles and vertices for the GPU (the
-shape stays). Both work on any format, from any input to any output, and apply to the main model (a `.char`: the body).
+shape stays); `--merge-duplicates` merges the vertices of a mesh that are exactly the same (morph: the same texture
+coordinates and the same place and normal in every frame; skeletal: also the same weights; the shape stays), unlike
+`--weld d`, which moves close vertices to one place and keeps them separate. All three work on any format, from any input to any output, and apply to the main model (a `.char`: the body).
 `--textures models/mymodel` writes the textures a glTF model carries (embedded images, colors) as game textures:
 `models/mymodel/<name>.tga` under the first `--base` folder (else the current folder), with game safe names (lowercase,
 no spaces, within 63 characters), and points the materials at them, so an MDM / MD3 / MDC export uses them as shader
