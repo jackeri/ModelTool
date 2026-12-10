@@ -286,8 +286,16 @@ change it).
 `--simplify 0.5` keeps half of the triangles of every mesh unless the shape changes more than 1 % of the mesh size
 first (`--simplify 0.3:0.02` allows 2 %); `--optimize-meshes` reorders the triangles and vertices for the GPU (the
 shape stays); `--merge-duplicates` merges the vertices of a mesh that are exactly the same (morph: the same texture
-coordinates and the same place and normal in every frame; skeletal: also the same weights; the shape stays), unlike
-`--weld d`, which moves close vertices to one place and keeps them separate. All three work on any format, from any input to any output, and apply to the main model (a `.char`: the body).
+coordinates and the same place and normal in every frame; skeletal: also the same weights; the shape stays). All three
+work on any format, from any input to any output, and apply to the main model (a `.char`: the body).
+
+`--weld 0.15` closes cracks and gaps: vertices of a mesh closer than 0.15 units to each other move to one place. The
+groups are found in one pose (the bind pose, else the first frame) and stay together in every frame: morph vertices
+move to their average place, skeletal vertices take the weights of the group's first vertex. No vertex is removed and
+each keeps its texture coordinates and normal, so texture seams stay; recalculate the normals with `--normals` if the
+shading shows the seam. `--weld-meshes` welds vertices of different meshes too (like the seam where a head meets the
+body), at 0.15 units when `--weld` is not given. The steps run in this order: weld, normals, then `--merge-duplicates`,
+which removes the welded copies that ended up exactly the same (`--weld 0.15 --normals seams --merge-duplicates`).
 `--textures models/mymodel` writes the textures a glTF model carries (embedded images, colors) as game textures:
 `models/mymodel/<name>.tga` under the first `--base` folder (else the current folder), with game safe names (lowercase,
 no spaces, within 63 characters), and points the materials at them, so an MDM / MD3 / MDC export uses them as shader
